@@ -276,7 +276,8 @@ function logStructuredRequest(fields: {
 gateway.get("/models", requireApiKey(), async (c) => {
   const [rows, aliasRows] = await Promise.all([
     withDbResilience(() => sql`
-      SELECT p.name AS provider, m.model_id, m.label, m.context_window
+      SELECT p.name AS provider, m.model_id, m.label, m.context_window,
+        m.input_price_per_1m, m.output_price_per_1m, COALESCE(m.input_cache_read_price_per_1m, m.input_price_per_1m) AS cached_price_per_1m
       FROM models m JOIN providers p ON p.id = m.provider_id
       WHERE m.enabled = true AND p.enabled = true
       ORDER BY p.name, m.model_id
@@ -312,6 +313,8 @@ gateway.get("/models", requireApiKey(), async (c) => {
         object: "model",
         owned_by: r.provider,
         context_window: r.context_window,
+        // USD per million tokens, for the bench.
+        pricing: { input: Number(r.input_price_per_1m), output: Number(r.output_price_per_1m), cached: Number(r.cached_price_per_1m) },
       })),
     ],
   })

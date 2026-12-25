@@ -14,14 +14,13 @@
  *    credit deduction traces back to the exact request.
  */
 
+import { CREDIT_PACKAGES, DT_PER_USD } from "./credit-packs"
 import { sql, withDbResilience } from "./db"
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-/** How many DT equal $1 USD of AI usage (Deal: $5 USD = 15 DT  →  1 USD = 3 DT). */
-export const DT_PER_USD = 3
 
 /** Minimum purchasable package size (in DT). $5 USD deal = 15 DT. */
 export const MIN_PACKAGE_DT = 5
@@ -29,13 +28,7 @@ export const MIN_PACKAGE_DT = 5
 /** Packages must be multiples of this many DT. */
 export const PACKAGE_STEP_DT = 5
 
-export const CREDIT_PACKAGES = [
-  { dt: 15, usd: 5 },
-  { dt: 30, usd: 10 },
-  { dt: 45, usd: 15 },
-  { dt: 60, usd: 20 },
-  { dt: 150, usd: 50 },
-] as const
+export { CREDIT_PACKAGES, DT_PER_USD }
 
 /**
   * Welcome bonus granted to every new user on signup.

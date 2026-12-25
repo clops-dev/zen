@@ -69,3 +69,6 @@ test-stream2.ts
 test-toolcall.ts
 test-zod.ts
 check_models.ts
+
+# Bench results
+bench-results*.json

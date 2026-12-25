@@ -196,7 +196,7 @@ async function main() {
     JSON.stringify(
       {
         timestamp: new Date().toISOString(),
-        config: cfg,
+        config: { ...cfg, apiKey: undefined },
         summary: {
           totalTasks: results.length,
           passed: passCount,

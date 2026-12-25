@@ -3,7 +3,6 @@
   "config": {
     "mode": "direct",
     "url": "http://127.0.0.1:57455",
-    "apiKey": "zen_test_key",
     "outputDir": "docs/benchmarks"
   },
   "summary": {
