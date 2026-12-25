@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM,
   DEFAULT_GATEWAY_RATE_LIMIT_RPM,
   DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER,
   GATEWAY_RATE_LIMIT_WINDOW_MS,
@@ -11,9 +12,10 @@ import {
 } from "./rate-limit-config"
 
 describe("gateway rate limit config", () => {
-  test("leaves application request limits off by default", () => {
-    expect(DEFAULT_GATEWAY_RATE_LIMIT_RPM).toBe(0)
-    expect(DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER).toBe(0)
+  test("limits requests and streams by default, with room for one agent", () => {
+    expect(DEFAULT_GATEWAY_RATE_LIMIT_RPM).toBe(120)
+    expect(DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER).toBe(8)
+    expect(DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM).toBeGreaterThan(DEFAULT_GATEWAY_RATE_LIMIT_RPM)
     expect(GATEWAY_RATE_LIMIT_WINDOW_MS).toBe(60_000)
     expect(GATEWAY_TOKEN_LIMIT_WINDOW_MS).toBe(60_000)
   })

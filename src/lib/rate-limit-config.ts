@@ -1,5 +1,9 @@
-export const DEFAULT_GATEWAY_RATE_LIMIT_RPM = 0
-export const DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER = 0
+/** One agent sends about 3 parallel calls and rarely more than one a second.
+ * 0 in the environment switches a limit off. */
+export const DEFAULT_GATEWAY_RATE_LIMIT_RPM = 120
+/** Several customers may share an office or mobile address. */
+export const DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM = 600
+export const DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER = 8
 export const GATEWAY_RATE_LIMIT_WINDOW_MS = 60_000
 export const GATEWAY_TOKEN_LIMIT_WINDOW_MS = 60_000
 
@@ -23,6 +27,10 @@ function tierLimit(prefix: string, identity: RateLimitIdentity, fallback: number
 
 export function gatewayRateLimitRpm(): number {
   return configuredLimit("GATEWAY_RATE_LIMIT_RPM") ?? DEFAULT_GATEWAY_RATE_LIMIT_RPM
+}
+
+export function gatewayRateLimitIpRpm(): number {
+  return configuredLimit("GATEWAY_RATE_LIMIT_IP_RPM") ?? DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM
 }
 
 /** Per-tier override; an unset tier inherits the existing global setting. */
