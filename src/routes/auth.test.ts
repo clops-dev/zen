@@ -47,6 +47,7 @@ describe("Auth Route Hardening & Attack Tests", () => {
   let mfas: MockMfa[] = []
   let recoveryCodes: Array<{ user_id: string; code_hash: string; used: boolean }> = []
   let auditLogs: MockAudit[] = []
+  let mfaAttempts = new Map<string, number>()
 
   const app = new Hono()
   app.route("/auth", auth)
@@ -59,6 +60,7 @@ describe("Auth Route Hardening & Attack Tests", () => {
     mfas = []
     recoveryCodes = []
     auditLogs = []
+    mfaAttempts = new Map()
     invalidateActiveUserCache()
 
     const mockSql: any = (strings: TemplateStringsArray, ...values: any[]) => {
@@ -157,6 +159,14 @@ describe("Auth Route Hardening & Attack Tests", () => {
         u.role = "admin"
         u.status = "active"
         return [{ ...u }]
+      }
+
+      // atomic MFA attempt counter
+      if (q.includes("insert into auth_rate_limits") && q.includes("'mfa'")) {
+        const key = `${values[0]}:${values[1]}`
+        const count = (mfaAttempts.get(key) ?? 0) + 1
+        mfaAttempts.set(key, count)
+        return [{ attempt_count: count, retry_after: 900 }]
       }
 
       // audit insert

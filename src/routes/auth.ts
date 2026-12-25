@@ -19,13 +19,7 @@ import { env } from "../lib/env"
 import { addCredits, WELCOME_CREDITS_DT, WELCOME_DISPLAY_USD } from "../lib/credits"
 import { normalizeEmail, canonicalEmail, isDisposableDomain } from "../lib/email"
 import { getActiveUser, invalidateActiveUserCache } from "../lib/active-user"
-import {
-  generateTotpSecret,
-  verifyTotpCode,
-  generateRecoveryCodes,
-  hashRecoveryCode,
-  generateOtpAuthUri,
-} from "../lib/totp"
+import { checkMfaCode, enableMfa, mfaError, setupMfa, type MfaFailure } from "../lib/mfa"
 import { audit, actorEmailFor } from "../lib/audit"
 import {
   issueEmailVerificationToken,
@@ -60,6 +54,12 @@ import { getClientIp } from "../lib/client-ip"
 
 function getRequestId(c: Context): string {
   return c.get("requestId") ?? c.req.header("x-request-id") ?? `req-${Date.now()}`
+}
+
+function refuseMfa(c: Context, failure: MfaFailure) {
+  if (failure.reason === "rate_limited") c.header("Retry-After", String(failure.retryAfterSec))
+  const { status, body } = mfaError(failure)
+  return c.json(body, status)
 }
 
 export function signMfaTicket(userId: string): string {
@@ -518,27 +518,8 @@ auth.post("/login", async (c) => {
       return c.json({ mfa_required: true, mfa_ticket: mfaTicket })
     }
 
-    let mfaValid = false
-    if (totp_code && mfa) {
-      mfaValid = verifyTotpCode(mfa.totp_secret, totp_code)
-    } else if (recovery_code) {
-      const codeHash = hashRecoveryCode(recovery_code)
-      const rcRows = await withDbResilience(() => sql`
-        SELECT id FROM user_mfa_recovery_codes
-        WHERE user_id = ${user.id} AND code_hash = ${codeHash} AND NOT used
-        LIMIT 1
-      `).catch(() => [])
-      if (rcRows.length > 0) {
-        mfaValid = true
-        await withDbResilience(() => sql`
-          UPDATE user_mfa_recovery_codes SET used = true, used_at = now() WHERE id = ${rcRows[0].id}
-        `).catch(() => {})
-      }
-    }
-
-    if (!mfaValid) {
-      return c.json({ error: "invalid_mfa_code", message: "Invalid MFA code" }, 401)
-    }
+    const result = await checkMfaCode(user.id, { totp_code, recovery_code })
+    if (!result.ok) return refuseMfa(c, result)
   }
 
   // Upgrade legacy bcrypt hashes opportunistically
@@ -556,7 +537,7 @@ auth.post("/login", async (c) => {
     await revokeSession(existingToken)
   }
 
-  const session = await issueSession(user.id, activeUser.role, { ip, ua: c.req.header("user-agent") })
+  const session = await issueSession(user.id, activeUser.role, { ip, ua: c.req.header("user-agent"), mfa: isMfaRequired })
   setSessionCookie(c, session.token, activeUser.role)
 
   // Abuse signal tracking on login
@@ -785,7 +766,9 @@ auth.post("/password-reset/confirm", async (c) => {
 
 auth.post("/mfa/setup", async (c) => {
   let userId: string | null = null
-  const ticket = c.req.header("x-mfa-ticket") || (await c.req.json().catch(() => ({})))?.mfa_ticket
+  const body = (await c.req.json().catch(() => null)) ?? {}
+  const ticket = c.req.header("x-mfa-ticket") || body.mfa_ticket
+  const current = typeof body.current_code === "string" ? body.current_code : undefined
   if (ticket) {
     userId = verifyMfaTicket(ticket)
   }
@@ -799,34 +782,15 @@ auth.post("/mfa/setup", async (c) => {
   const activeUser = await getActiveUser(userId)
   if (!activeUser) return c.json({ error: "user_not_found" }, 404)
 
-  const secret = generateTotpSecret()
-  const recoveryCodes = generateRecoveryCodes(8)
-
-  await withDbResilience(() => sql`
-    INSERT INTO user_mfa (user_id, totp_secret, enabled, updated_at)
-    VALUES (${userId}, ${secret}, false, now())
-    ON CONFLICT (user_id) DO UPDATE SET totp_secret = ${secret}, enabled = false, updated_at = now()
-  `)
-
-  // Store recovery codes hashed
-  await withDbResilience(() => sql`DELETE FROM user_mfa_recovery_codes WHERE user_id = ${userId}`)
-  for (const rc of recoveryCodes) {
-    const hash = hashRecoveryCode(rc)
-    await withDbResilience(() => sql`
-      INSERT INTO user_mfa_recovery_codes (user_id, code_hash) VALUES (${userId}, ${hash})
-    `)
-  }
-
-  const otpauthUri = generateOtpAuthUri(activeUser.email, secret, "ZenGateway")
-  return c.json({
-    secret,
-    otpauth_uri: otpauthUri,
-    recovery_codes: recoveryCodes,
-  })
+  const result = await setupMfa(activeUser, current, ticket)
+  if (!result.ok) return refuseMfa(c, result)
+  return c.json({ secret: result.secret, otpauth_uri: result.otpauth_uri, recovery_codes: result.recovery_codes })
 })
 
 const mfaEnableSchema = z.object({
   code: z.string().min(6).max(8),
+  /** Required when a factor is already enrolled: a code from that factor. */
+  current_code: z.string().max(32).optional(),
   mfa_ticket: z.string().optional(),
 })
 
@@ -846,17 +810,8 @@ auth.post("/mfa/enable", async (c) => {
   }
   if (!userId) return c.json({ error: "unauthorized" }, 401)
 
-  const mfaRows = await withDbResilience(() => sql`
-    SELECT totp_secret FROM user_mfa WHERE user_id = ${userId} LIMIT 1
-  `)
-  if (mfaRows.length === 0) return c.json({ error: "mfa_not_initialized" }, 400)
-
-  const valid = verifyTotpCode(mfaRows[0].totp_secret, parsed.data.code)
-  if (!valid) return c.json({ error: "invalid_code", message: "Invalid verification code" }, 400)
-
-  await withDbResilience(() => sql`
-    UPDATE user_mfa SET enabled = true, updated_at = now() WHERE user_id = ${userId}
-  `)
+  const result = await enableMfa(userId, parsed.data.code, parsed.data.current_code, parsed.data.mfa_ticket)
+  if (!result.ok) return refuseMfa(c, result)
 
   const activeUser = await getActiveUser(userId)
   const ip = getClientIp(c)
@@ -873,7 +828,7 @@ auth.post("/mfa/enable", async (c) => {
 
   // If enabled via mfa_ticket during login, issue session!
   if (parsed.data.mfa_ticket && activeUser) {
-    const session = await issueSession(userId, activeUser.role, { ip, ua: c.req.header("user-agent") })
+    const session = await issueSession(userId, activeUser.role, { ip, ua: c.req.header("user-agent"), mfa: true })
     setSessionCookie(c, session.token, activeUser.role)
     return c.json({ ok: true, message: "MFA enabled and logged in", role: activeUser.role })
   }
@@ -899,33 +854,12 @@ auth.post("/mfa/verify", async (c) => {
   if (!activeUser) return c.json({ error: "user_not_found" }, 404)
 
   const mfaRows = await withDbResilience(() => sql`
-    SELECT totp_secret, enabled FROM user_mfa WHERE user_id = ${userId} LIMIT 1
+    SELECT enabled FROM user_mfa WHERE user_id = ${userId} LIMIT 1
   `)
-  if (mfaRows.length === 0 || !mfaRows[0].enabled) {
-    return c.json({ error: "mfa_not_enabled" }, 400)
-  }
+  if (!mfaRows[0]?.enabled) return c.json({ error: "mfa_not_enabled" }, 400)
 
-  let valid = false
-  if (parsed.data.totp_code) {
-    valid = verifyTotpCode(mfaRows[0].totp_secret, parsed.data.totp_code)
-  } else if (parsed.data.recovery_code) {
-    const codeHash = hashRecoveryCode(parsed.data.recovery_code)
-    const rcRows = await withDbResilience(() => sql`
-      SELECT id FROM user_mfa_recovery_codes
-      WHERE user_id = ${userId} AND code_hash = ${codeHash} AND NOT used
-      LIMIT 1
-    `)
-    if (rcRows.length > 0) {
-      valid = true
-      await withDbResilience(() => sql`
-        UPDATE user_mfa_recovery_codes SET used = true, used_at = now() WHERE id = ${rcRows[0].id}
-      `)
-    }
-  }
-
-  if (!valid) {
-    return c.json({ error: "invalid_mfa_code", message: "Invalid MFA code" }, 401)
-  }
+  const result = await checkMfaCode(userId, parsed.data, parsed.data.mfa_ticket)
+  if (!result.ok) return refuseMfa(c, result)
 
   const existingToken = getSessionToken(c)
   if (existingToken) {
@@ -934,7 +868,7 @@ auth.post("/mfa/verify", async (c) => {
 
   const ip = getClientIp(c)
   const reqId = getRequestId(c)
-  const session = await issueSession(userId, activeUser.role, { ip, ua: c.req.header("user-agent") })
+  const session = await issueSession(userId, activeUser.role, { ip, ua: c.req.header("user-agent"), mfa: true })
   setSessionCookie(c, session.token, activeUser.role)
 
   await audit({

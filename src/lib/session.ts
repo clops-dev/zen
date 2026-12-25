@@ -20,6 +20,8 @@ export interface VerifiedSession {
   userId: string
   role: "user" | "admin"
   sessionId: string
+  /** The session proved a second factor when it was issued. */
+  mfa: boolean
 }
 
 function hashToken(rawToken: string): string {
@@ -39,7 +41,7 @@ function hashOptional(val?: string | null): string | null {
 export async function issueSession(
   userId: string,
   role: "user" | "admin",
-  opts?: { ip?: string; ua?: string },
+  opts?: { ip?: string; ua?: string; mfa?: boolean },
 ): Promise<SessionResult> {
   const rawToken = randomBytes(32).toString("base64url")
   const tokenHash = hashToken(rawToken)
@@ -50,8 +52,8 @@ export async function issueSession(
   const expiresAt = new Date(Date.now() + ttlMs)
 
   await withDbResilience(() => sql`
-    INSERT INTO sessions (token_hash, user_id, ip_hash, ua_hash, expires_at)
-    VALUES (${tokenHash}, ${userId}, ${ipHash}, ${uaHash}, ${expiresAt})
+    INSERT INTO sessions (token_hash, user_id, ip_hash, ua_hash, expires_at, mfa_verified)
+    VALUES (${tokenHash}, ${userId}, ${ipHash}, ${uaHash}, ${expiresAt}, ${opts?.mfa ?? false})
   `)
 
   return {
@@ -78,7 +80,7 @@ export async function verifySession(
 
   try {
     const rows = await withDbResilience(() => sql`
-      SELECT id, user_id, last_seen_at, expires_at, revoked
+      SELECT id, user_id, last_seen_at, expires_at, revoked, mfa_verified
       FROM sessions
       WHERE token_hash = ${tokenHash}
       LIMIT 1
@@ -129,6 +131,7 @@ export async function verifySession(
       userId: user.id,
       role: user.role,
       sessionId: String(session.id),
+      mfa: session.mfa_verified === true,
     }
   } catch (err) {
     console.error("[session] verifySession error:", err)

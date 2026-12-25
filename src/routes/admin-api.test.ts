@@ -20,6 +20,7 @@ describe("admin account suspension controls", () => {
         user_id: values[1],
         last_seen_at: new Date(),
         expires_at: values[4],
+        mfa_verified: values[5],
         revoked: false,
       })
       return []
@@ -90,7 +91,7 @@ describe("admin account suspension controls", () => {
       expires_at: new Date(Date.now() + 60_000),
       revoked: false,
     })
-    const adminSession = await issueSession("admin-1", "admin")
+    const adminSession = await issueSession("admin-1", "admin", { mfa: true })
     const headers = { cookie: `${SESSION_COOKIE}=${adminSession.token}` }
 
     const suspended = await app.request("/admin-api/flagged-accounts/user-1/action", {

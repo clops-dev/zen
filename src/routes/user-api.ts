@@ -29,13 +29,7 @@ import {
   setSessionCookie,
 } from "../lib/session"
 import { hashPassword, verifyPassword } from "../lib/password"
-import {
-  generateTotpSecret,
-  verifyTotpCode,
-  generateRecoveryCodes,
-  hashRecoveryCode,
-  generateOtpAuthUri,
-} from "../lib/totp"
+import { checkMfaCode, enableMfa, mfaError, setupMfa, type MfaFailure } from "../lib/mfa"
 import { audit, actorEmailFor } from "../lib/audit"
 import { getActiveUser } from "../lib/active-user"
 import {
@@ -351,6 +345,13 @@ userApi.post("/change-password", async (c) => {
 // MFA Endpoints for User
 // ---------------------------------------------------------------------------
 
+function refuseMfa(c: Context, failure: MfaFailure) {
+  if (failure.reason === "rate_limited") c.header("Retry-After", String(failure.retryAfterSec))
+  const { status, body } = mfaError(failure)
+  // 401 would log the portal out; the session itself is fine.
+  return c.json(body, status === 401 ? 400 : status)
+}
+
 userApi.get("/mfa", async (c) => {
   const { userId } = c.var.session
   const rows = await withDbResilience(() => sql`
@@ -364,29 +365,10 @@ userApi.post("/mfa/setup", async (c) => {
   const activeUser = await getActiveUser(userId)
   if (!activeUser) return c.json({ error: "user_not_found" }, 404)
 
-  const secret = generateTotpSecret()
-  const recoveryCodes = generateRecoveryCodes(8)
-
-  await withDbResilience(() => sql`
-    INSERT INTO user_mfa (user_id, totp_secret, enabled, updated_at)
-    VALUES (${userId}, ${secret}, false, now())
-    ON CONFLICT (user_id) DO UPDATE SET totp_secret = ${secret}, enabled = false, updated_at = now()
-  `)
-
-  await withDbResilience(() => sql`DELETE FROM user_mfa_recovery_codes WHERE user_id = ${userId}`)
-  for (const rc of recoveryCodes) {
-    const hash = hashRecoveryCode(rc)
-    await withDbResilience(() => sql`
-      INSERT INTO user_mfa_recovery_codes (user_id, code_hash) VALUES (${userId}, ${hash})
-    `)
-  }
-
-  const otpauthUri = generateOtpAuthUri(activeUser.email, secret, "ZenGateway")
-  return c.json({
-    secret,
-    otpauth_uri: otpauthUri,
-    recovery_codes: recoveryCodes,
-  })
+  const body = (await c.req.json().catch(() => null)) ?? {}
+  const result = await setupMfa(activeUser, typeof body.current_code === "string" ? body.current_code : undefined)
+  if (!result.ok) return refuseMfa(c, result)
+  return c.json({ secret: result.secret, otpauth_uri: result.otpauth_uri, recovery_codes: result.recovery_codes })
 })
 
 userApi.post("/mfa/enable", async (c) => {
@@ -394,17 +376,8 @@ userApi.post("/mfa/enable", async (c) => {
   const body = await c.req.json().catch(() => ({}))
   const code = String(body.code ?? "")
 
-  const mfaRows = await withDbResilience(() => sql`
-    SELECT totp_secret FROM user_mfa WHERE user_id = ${userId} LIMIT 1
-  `)
-  if (mfaRows.length === 0) return c.json({ error: "mfa_not_initialized" }, 400)
-
-  const valid = verifyTotpCode(mfaRows[0].totp_secret, code)
-  if (!valid) return c.json({ error: "invalid_code", message: "Invalid verification code" }, 400)
-
-  await withDbResilience(() => sql`
-    UPDATE user_mfa SET enabled = true, updated_at = now() WHERE user_id = ${userId}
-  `)
+  const result = await enableMfa(userId, code, typeof body.current_code === "string" ? body.current_code : undefined)
+  if (!result.ok) return refuseMfa(c, result)
 
   const ip = getClientIp(c)
   const reqId = getRequestId(c)
@@ -425,12 +398,12 @@ userApi.post("/mfa/disable", async (c) => {
   const code = String(body.code ?? "")
 
   const mfaRows = await withDbResilience(() => sql`
-    SELECT totp_secret, enabled FROM user_mfa WHERE user_id = ${userId} LIMIT 1
+    SELECT enabled FROM user_mfa WHERE user_id = ${userId} LIMIT 1
   `)
   if (mfaRows.length === 0 || !mfaRows[0].enabled) return c.json({ error: "mfa_not_enabled" }, 400)
 
-  const valid = verifyTotpCode(mfaRows[0].totp_secret, code)
-  if (!valid) return c.json({ error: "invalid_code", message: "Invalid verification code" }, 400)
+  const result = await checkMfaCode(userId, { totp_code: code })
+  if (!result.ok) return refuseMfa(c, result)
 
   await withDbResilience(() => sql`
     UPDATE user_mfa SET enabled = false, updated_at = now() WHERE user_id = ${userId}
