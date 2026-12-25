@@ -553,11 +553,13 @@ async function complete(c: Context, held: Held): Promise<Response> {
   }
 
   /** Real usage when the upstream reported it, an estimate otherwise. */
-  const usageOf = (reported: { inputTokens: number; outputTokens: number }, output: string) => {
+  const usageOf = (reported: { inputTokens: number; outputTokens: number; cachedTokens: number }, output: string) => {
     const outputTokens = reported.outputTokens > 0 ? reported.outputTokens : countOutputTokens(output)
+    const inputTokens = resolveBilledInputTokens(reported.inputTokens, requirements.requiredTokens)
     return {
-      inputTokens: resolveBilledInputTokens(reported.inputTokens, requirements.requiredTokens),
+      inputTokens,
       outputTokens,
+      cachedTokens: reported.inputTokens > 0 ? Math.min(inputTokens, reported.cachedTokens) : 0,
       estimated: !(reported.inputTokens > 0) || reported.outputTokens !== outputTokens,
     }
   }
@@ -685,7 +687,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
             attemptCount: attempt + 1,
             totalLatencyMs: latencyMs,
             overheadMs: gatewayOverheadMs,
-            tokens: { input: result.inputTokens, output: result.outputTokens, cached: (result as any).cachedTokens ?? 0 },
+            tokens: { input: result.inputTokens, output: result.outputTokens, cached: usage.cachedTokens },
             costUsd: cost,
             cancelled: false,
             failoverChain,
@@ -716,7 +718,12 @@ async function complete(c: Context, held: Held): Promise<Response> {
               message: { role: "assistant", content: result.content, ...(result.toolCalls?.length ? { tool_calls: result.toolCalls } : {}) },
               finish_reason: result.finishReason ?? (result.toolCalls?.length ? "tool_calls" : "stop"),
             }],
-            usage: { prompt_tokens: result.inputTokens, completion_tokens: result.outputTokens },
+            usage: {
+              prompt_tokens: result.inputTokens,
+              completion_tokens: result.outputTokens,
+              total_tokens: result.inputTokens + result.outputTokens,
+              prompt_tokens_details: { cached_tokens: result.cachedTokens },
+            },
           })
         } catch (err) {
           if (err instanceof ContextWindowExceededError || err instanceof UnsupportedCapabilityError || err instanceof ExplicitModelCapabilityError) throw err
@@ -870,7 +877,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
             ttftMs,
             totalLatencyMs: latencyMs,
             overheadMs: gatewayOverheadMs,
-            tokens: { input: result.inputTokens, output: result.outputTokens, cached: (result as any).cachedTokens ?? 0 },
+            tokens: { input: result.inputTokens, output: result.outputTokens, cached: usage.cachedTokens },
             costUsd: cost,
             cancelled: false,
             failoverChain,
@@ -916,7 +923,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
             ttftMs,
             totalLatencyMs: Date.now() - started,
             overheadMs: gatewayOverheadMs,
-            tokens: { input: usage.inputTokens, output: usage.outputTokens, cached: 0 },
+            tokens: { input: usage.inputTokens, output: usage.outputTokens, cached: usage.cachedTokens },
             costUsd: cost,
             cancelled: isClientCancel,
             failoverChain,
@@ -964,7 +971,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
 }
 
 // Not offered. A made-up vector would silently ruin a client's search index.
-gateway.get("/embedding-models", requireApiKey(), (c) => c.json({ defaultModel: null, models: [], aliases: {} }))
+gateway.get("/embedding-models", requireApiKey(), (c) => c.json({ defaultModel: "", models: [], aliases: {} }))
 
 gateway.post("/embeddings", requireApiKey(), (c) =>
   apiError(c, 501, "not_implemented", "Embeddings are not available."))

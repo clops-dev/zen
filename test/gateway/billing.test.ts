@@ -285,6 +285,28 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("billing", () => {
     await db.settled(user.id, 1)
   })
 
+  for (const stream of [false, true]) {
+    test(`G-17: cached input is recorded, and billed at the cached price when there is one (stream=${stream})`, async () => {
+      await route({ id: "cached_input", input: 100, output: 100 })
+      const run = async () => {
+        const user = await db.seedUser({ creditsDt: 10 })
+        const text = await (await chat(user, { stream })).text()
+        expect(text).toContain('"cached_tokens":800')
+        const [debit] = await db.settled(user.id, 1)
+        const [row] = await log(user)
+        expect([row!.input_tokens, row!.cached_tokens, row!.output_tokens]).toEqual([1000, 800, 100])
+        const [month] = await db.sql`SELECT total_cached_tokens FROM monthly_usage WHERE user_id = ${user.id}`
+        expect(Number(month!.total_cached_tokens)).toBe(800)
+        expect(-debit!.amount_dt).toBeCloseTo(Number(row!.cost_usd) * 3, 4)
+        return Number(row!.cost_usd)
+      }
+      // No cached price: the normal price, (1000 + 100) tokens at $100 per million.
+      expect(await run()).toBeCloseTo(0.11, 8)
+      await db.sql`UPDATE models SET input_cache_read_price_per_1m = 10 WHERE model_id = 'cached_input'`
+      expect(await run()).toBeCloseTo((200 * 100 + 800 * 10 + 100 * 100) / 1e6, 8)
+    })
+  }
+
   test("gate 14: every ledger equals its balance and no balance is negative", async () => {
     expect(await db.drift()).toEqual([])
     expect(await db.sql`SELECT user_id FROM user_credits WHERE balance_dt < 0`).toHaveLength(0)

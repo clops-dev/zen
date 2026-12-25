@@ -155,6 +155,8 @@ export interface CallResult {
   toolCalls?: any[]
   inputTokens: number
   outputTokens: number
+  /** The part of inputTokens that the provider served from its prompt cache. */
+  cachedTokens: number
   finishReason?: string
 }
 
@@ -165,6 +167,7 @@ export interface StreamProgress {
   /** Usage reported by the upstream, 0 when it reported none. */
   inputTokens: number
   outputTokens: number
+  cachedTokens: number
 }
 
 /** The upstream closed the stream without saying that the answer is complete. */
@@ -487,6 +490,7 @@ async function normalizeResponsesApiResponse(res: Response): Promise<Response> {
           ],
           usage: {
             prompt_tokens: json.usage?.input_tokens ?? 0,
+            prompt_tokens_details: { cached_tokens: json.usage?.input_tokens_details?.cached_tokens ?? 0 },
             completion_tokens: json.usage?.output_tokens ?? 0,
             total_tokens: json.usage?.total_tokens ?? 0,
           },
@@ -544,6 +548,7 @@ function transformResponsesSseToChatCompletionsSse(res: Response): Response {
       prompt_tokens: usage?.input_tokens ?? 0,
       completion_tokens: usage?.output_tokens ?? 0,
       total_tokens: usage?.total_tokens ?? 0,
+      prompt_tokens_details: { cached_tokens: usage?.input_tokens_details?.cached_tokens ?? 0 },
     }
   }
 
@@ -1521,6 +1526,7 @@ export async function callNonStreaming(
       })),
       inputTokens: result.usage.inputTokens ?? 0,
       outputTokens: result.usage.outputTokens ?? 0,
+      cachedTokens: result.usage.inputTokenDetails?.cacheReadTokens ?? 0,
       finishReason: toOpenAIFinishReason(result.finishReason, !!(result.toolCalls?.length)),
     }
   } catch (err) {
@@ -1696,7 +1702,7 @@ export function callStreaming(
   let fullContent = ""
   let gotAnyContent = false
   let extraOutput = "" // reasoning and tool calls, billed like text
-  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedTokens: 0 }
   let cancelled = false
   let toolIndex = 0 // clients tell parallel tool calls apart by this index
   let gotToolCalls = false  // track if any tool-call chunks were sent
@@ -1889,6 +1895,7 @@ const stream = new ReadableStream({
               inputTokens: chunk.usage.inputTokens ?? 0,
               outputTokens: chunk.usage.outputTokens ?? 0,
               totalTokens: chunk.usage.totalTokens ?? 0,
+              cachedTokens: chunk.usage.inputTokenDetails?.cacheReadTokens ?? 0,
             }
             sdkFinishReason = chunk.finishReason
             complete = chunk.rawFinishReason != null
@@ -1928,6 +1935,7 @@ const stream = new ReadableStream({
             prompt_tokens: usage.inputTokens ?? 0,
             completion_tokens: usage.outputTokens ?? 0,
             total_tokens: usage.totalTokens ?? 0,
+            prompt_tokens_details: { cached_tokens: usage.cachedTokens },
           },
         }
         succeeded = true
@@ -1937,6 +1945,7 @@ const stream = new ReadableStream({
           content: fullContent,
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
+          cachedTokens: usage.cachedTokens,
         })
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(finalChunk)}\n\n`))
         controller.enqueue(encoder.encode("data: [DONE]\n\n"))
@@ -1999,6 +2008,6 @@ const stream = new ReadableStream({
     response: new Response(stream, { headers: SSE_HEADERS }),
     started,
     done,
-    progress: () => ({ output: fullContent + extraOutput, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }),
+    progress: () => ({ output: fullContent + extraOutput, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedTokens: usage.cachedTokens }),
   }
 }

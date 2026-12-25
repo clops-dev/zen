@@ -32,6 +32,7 @@
  *   usage_missing           — Normal response body but no usage field
  *   huge_response           — ~64 KB of content
  *   metered                 — Up to 1000 tokens, never more than max_tokens, with exact usage
+ *   cached_input            — 1000 input tokens, 800 of them from the prompt cache
  *   two_tools               — Two parallel tool calls in one streamed answer
  *   endless                 — One chunk every 10 ms until the client goes away
  *   usage_missing_nonstream — Complete JSON answer without a usage field
@@ -142,6 +143,20 @@ const scenarios: Record<string, ScenarioHandler> = {
       cancel() { rec.clientAborted = true },
     })
     return new Response(stream, { headers: { "content-type": "text/event-stream" } })
+  },
+
+  cached_input: (_req, rec) => {
+    rec.respondedAt = Date.now()
+    const usage = { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100, prompt_tokens_details: { cached_tokens: 800 } }
+    if (!(rec.body as { stream?: boolean }).stream) {
+      return Response.json({
+        id: "chatcmpl-cached", object: "chat.completion", created: 0, model: "fake", usage,
+        choices: [{ index: 0, message: { role: "assistant", content: "Hello" }, finish_reason: "stop" }],
+      })
+    }
+    const text = [textChunk("chatcmpl-cached", "fake", "Hello"), textChunk("chatcmpl-cached", "fake", "", "stop"), { ...baseChunk("chatcmpl-cached", "fake"), choices: [], usage }]
+      .map((data) => `data: ${JSON.stringify(data)}\n\n`).join("") + "data: [DONE]\n\n"
+    return new Response(text, { headers: { "content-type": "text/event-stream" } })
   },
 
   two_tools: (_req, rec) => {

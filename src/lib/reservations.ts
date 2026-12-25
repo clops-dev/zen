@@ -93,11 +93,11 @@ async function charge(tx: any, row: { id: string; user_id: string; request_id: s
   const amount = Math.min(due, available)
   const [request] = await tx`
     INSERT INTO ai_requests (
-      user_id, ip, model_label, prompt_hash, input_tokens, output_tokens,
+      user_id, ip, model_label, prompt_hash, input_tokens, output_tokens, cached_tokens,
       cost_usd, latency_ms, status, reject_reason, request_id, usage_estimated
     ) VALUES (
       ${row.user_id}, ${outcome.ip ?? null}, ${outcome.modelLabel}, ${outcome.promptHash ?? null},
-      ${outcome.inputTokens}, ${outcome.outputTokens}, ${outcome.costUsd}, ${outcome.latencyMs ?? null},
+      ${outcome.inputTokens}, ${outcome.outputTokens}, ${outcome.cachedTokens ?? 0}, ${outcome.costUsd}, ${outcome.latencyMs ?? null},
       ${outcome.status}, ${outcome.rejectReason ?? null}, ${row.request_id}, ${outcome.estimated}
     ) RETURNING id
   `
@@ -109,11 +109,12 @@ async function charge(tx: any, row: { id: string; user_id: string; request_id: s
     `
   }
   await tx`
-    INSERT INTO monthly_usage (user_id, month, total_input_tokens, total_output_tokens, total_cost_usd, request_count)
-    VALUES (${row.user_id}, ${monthStart()}, ${outcome.inputTokens}, ${outcome.outputTokens}, ${outcome.costUsd}, 1)
+    INSERT INTO monthly_usage (user_id, month, total_input_tokens, total_output_tokens, total_cached_tokens, total_cost_usd, request_count)
+    VALUES (${row.user_id}, ${monthStart()}, ${outcome.inputTokens}, ${outcome.outputTokens}, ${outcome.cachedTokens ?? 0}, ${outcome.costUsd}, 1)
     ON CONFLICT (user_id, month) DO UPDATE SET
       total_input_tokens = monthly_usage.total_input_tokens + EXCLUDED.total_input_tokens,
       total_output_tokens = monthly_usage.total_output_tokens + EXCLUDED.total_output_tokens,
+      total_cached_tokens = monthly_usage.total_cached_tokens + EXCLUDED.total_cached_tokens,
       total_cost_usd = monthly_usage.total_cost_usd + EXCLUDED.total_cost_usd,
       request_count = monthly_usage.request_count + 1
   `
@@ -202,7 +203,7 @@ export class Reservation {
     const done = this.progress()
     await sql`
       UPDATE credit_reservations SET expires_at = now() + ${leaseMs()} * interval '1 millisecond',
-        input_tokens = ${done?.inputTokens ?? null}, output_tokens = ${done?.outputTokens ?? null}, cost_usd = ${done?.costUsd ?? null}
+        input_tokens = ${done?.inputTokens ?? null}, output_tokens = ${done?.outputTokens ?? null}, cached_tokens = ${done?.cachedTokens ?? null}, cost_usd = ${done?.costUsd ?? null}
       WHERE id = ${this.id} AND status = 'active'
     `.catch((err) => log.warn("credit reservation renewal failed", { reservation_id: this.id, error: String(err) }))
   }
@@ -282,7 +283,7 @@ export async function recoverReservations(): Promise<{ settled: number; expired:
         return { kind: "expired" as const, charged: 0, request: row.request_id }
       }
       const charged = await charge(tx, row as any, Number(credits?.balance_dt ?? 0), {
-        modelLabel: row.model_label, inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens),
+        modelLabel: row.model_label, inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens), cachedTokens: Number(row.cached_tokens ?? 0),
         costUsd: Number(row.cost_usd), estimated: true, status: "failure", rejectReason: "gateway_restarted_before_settlement",
       })
       return { kind: "settled" as const, charged, request: row.request_id }
