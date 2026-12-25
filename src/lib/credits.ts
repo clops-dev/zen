@@ -266,7 +266,8 @@ export async function deductCredits(
 
 /** Convert USD cost to DT (rounded up to 4 decimal places). */
 export function usdToDt(costUsd: number): number {
-  return Number((costUsd * DT_PER_USD).toFixed(4))
+  // The small tolerance keeps binary noise (0.33000000000000007) from adding a step.
+  return Math.max(0, Math.ceil(costUsd * DT_PER_USD * 10_000 - 1e-6)) / 10_000
 }
 
 /** Convert DT to equivalent USD AI-usage value. */
