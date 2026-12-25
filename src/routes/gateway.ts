@@ -2,7 +2,7 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { sql, withDbResilience } from "../lib/db"
 import { requireApiKey } from "../middleware/api-key"
-import { rateLimit, acquireStreamSlot, releaseStreamSlot } from "../middleware/rate-limit"
+import { rateLimit, acquireStreamSlot, releaseStreamSlot, checkTokenRateLimit } from "../middleware/rate-limit"
 import { classifyComplexity, isAgentRequest } from "../lib/complexity"
 import { env } from "../lib/env"
 import {
@@ -20,7 +20,12 @@ import { checkQuota, recordUsage } from "../lib/quota"
 import { deductCredits, usdToDt, InsufficientCreditsError, canSeeBalance } from "../lib/credits"
 import { hashPrompt, getCached, isResponseCacheEligible, setCached } from "../lib/cache"
 import { calcCost } from "../lib/pricing"
-import { gatewayRateLimitRpm, GATEWAY_RATE_LIMIT_WINDOW_MS } from "../lib/rate-limit-config"
+import {
+  gatewayRateLimitRpm,
+  gatewayTokenLimitTpmFor,
+  maxConcurrentStreamsFor,
+  GATEWAY_RATE_LIMIT_WINDOW_MS,
+} from "../lib/rate-limit-config"
 import { countInputTokens } from "../lib/tokens"
 import { resolveBilledInputTokens } from "../lib/billing-tokens"
 import { SSE_HEADERS } from "../lib/sse-headers"
@@ -312,7 +317,7 @@ gateway.get("/models", requireApiKey(), async (c) => {
   })
 })
 
-gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS), async (c) => {
+gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, undefined, true), async (c) => {
   const user = c.var.apiUser
   const activeUserLookup = await getActiveUserDetailed(user.id)
   if (activeUserLookup.error || !activeUserLookup.user) {
@@ -496,6 +501,44 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
     }),
     requiresTools,
     requiresVision
+  }
+
+  // Charge the per-minute throughput budget for the estimated prompt and
+  // requested output reservation. This is intentionally independent of RPM:
+  // a small burst of large agent/tool requests consumes more capacity than
+  // the same number of short prompts. Unset per-tier limits remain disabled
+  // until measured deployment capacity is available.
+  const tokenLimit = gatewayTokenLimitTpmFor(activeUser)
+  if (tokenLimit > 0) {
+    const tokenDecision = await checkTokenRateLimit(
+      `user:${user.id}`,
+      requirements.requiredTokens + maxOutputTokens,
+      tokenLimit,
+    )
+    if (!tokenDecision.allowed) {
+      const retryAfterSec = Math.max(1, Math.ceil((tokenDecision.resetAt - Date.now()) / 1000))
+      const errorBody = {
+        error: {
+          message: `Estimated token budget exceeded for this minute (${tokenDecision.count}/${tokenLimit}). Retry after ${retryAfterSec}s.`,
+          type: "rate_limit_exceeded",
+          code: "token_rate_limit_exceeded",
+          limit_reason: "tokens_per_minute",
+          retry_after: retryAfterSec,
+        },
+      }
+      bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "token_rate_limit_exceeded", requestId: reqId }))
+      c.header("Retry-After", String(retryAfterSec))
+      c.header("X-RateLimit-Limit-Tokens", String(tokenLimit))
+      c.header("X-RateLimit-Remaining-Tokens", "0")
+      c.header("X-RateLimit-Reset-Tokens", String(Math.floor(tokenDecision.resetAt / 1000)))
+      if (stream) {
+        return new Response(`data: ${JSON.stringify(errorBody)}\n\ndata: [DONE]\n\n`, {
+          status: 429,
+          headers: { ...SSE_HEADERS, "Retry-After": String(retryAfterSec) },
+        })
+      }
+      return c.json(errorBody, 429)
+    }
   }
 
   // ---- non-streaming: try each candidate in full, fall back on any failure ----
@@ -764,14 +807,16 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
   // ---- streaming: peek each candidate for real output before committing to the client ----
   let streamSlotId: string | undefined
   if (stream) {
-    const slot = await acquireStreamSlot(user.id)
+    const streamLimit = maxConcurrentStreamsFor(activeUser)
+    const slot = await acquireStreamSlot(user.id, streamLimit)
     if (!slot.acquired) {
       bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "concurrency_limit_exceeded", requestId: reqId }))
       const errorBody = {
         error: {
-          message: "Too many concurrent streaming requests. Please wait for an existing stream to complete.",
+          message: `Concurrent stream limit exceeded (${streamLimit} per account). Please wait for an existing stream to complete.`,
           type: "rate_limit_exceeded",
           code: "concurrency_limit_exceeded",
+          limit_reason: "concurrent_streams",
           retry_after: 1,
         },
       }

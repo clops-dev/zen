@@ -400,13 +400,14 @@ export async function recordTombstone(
 }
 
 // ---------------------------------------------------------------------------
-// Re-evaluation on use: freeze credits when same device appears on two accounts
+// Re-evaluation on use: flag shared-device signals for human review
 // ---------------------------------------------------------------------------
 
 /**
  * Called on every API key use (or login).
- * If the device_id maps to an existing grant on a DIFFERENT user, freeze
- * the newer account's credits and flag both in the admin dashboard.
+ * If the device_id maps to an existing grant on a DIFFERENT user, flag both
+ * accounts for admin review. Shared devices can be legitimate, so this signal
+ * alone must not restrict access or freeze credits.
  */
 export async function reevaluateDeviceSignal(
   userId: string,
@@ -431,8 +432,8 @@ export async function reevaluateDeviceSignal(
 
     const olderUserId = rows[0].user_id
 
-    // Freeze the newer account's credits (the current userId is the newer one
-    // unless the older one already exists; compare signup times)
+    // Record which account is newer for the review record; do not impose an
+    // automatic restriction based only on a shared device.
     const newRows = await withDbResilience(() => sql`
       SELECT id, created_at FROM users WHERE id = ${userId} LIMIT 1
     `)
@@ -446,20 +447,13 @@ export async function reevaluateDeviceSignal(
         ? userId
         : olderUserId
 
-    await withDbResilience(() => sql`
-      UPDATE users
-      SET credits_frozen = true,
-          credits_freeze_reason = 'device_id_linked_to_multiple_accounts'
-      WHERE id = ${newerUserId} AND NOT credits_frozen
-    `).catch(() => {})
-
     // Flag both accounts
     for (const uid of [userId, olderUserId]) {
       await withDbResilience(() => sql`
         INSERT INTO flagged_accounts (user_id, flag_reason, risk_score, risk_level, signals)
         VALUES (
           ${uid},
-          'Device ID linked to multiple accounts — credits frozen on newer account',
+          'Device ID linked to multiple accounts — flagged for admin review',
           100,
           'high',
           ${JSON.stringify({ device_id_collision: true, other_user: uid === userId ? olderUserId : userId })}
@@ -597,4 +591,3 @@ export async function markEmailVerifiedSignal(userId: string): Promise<void> {
     `).catch(() => {})
   } catch {}
 }
-

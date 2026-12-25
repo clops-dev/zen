@@ -2,14 +2,20 @@ import type { MiddlewareHandler } from "hono"
 import { sql } from "../lib/db"
 import { hashApiKey } from "../lib/apikeys"
 import { getActiveUser } from "../lib/active-user"
+import type { SubscriptionTier } from "../lib/rate-limit-config"
 
 declare module "hono" {
   interface ContextVariableMap {
-    apiUser: { id: string; email: string }
+    apiUser: { id: string; email: string; role?: "user" | "admin"; tier?: SubscriptionTier }
   }
 }
 
-export async function verifyApiKey(raw: string): Promise<{ id: string; email: string } | null> {
+export async function verifyApiKey(raw: string): Promise<{
+  id: string
+  email: string
+  role: "user" | "admin"
+  tier: SubscriptionTier
+} | null> {
   const hash = hashApiKey(raw)
 
   const rows = await sql`
@@ -28,7 +34,7 @@ export async function verifyApiKey(raw: string): Promise<{ id: string; email: st
   }
 
   await sql`UPDATE api_keys SET last_used_at = now() WHERE key_hash = ${hash}`
-  return { id: activeUser.id, email: activeUser.email }
+  return { id: activeUser.id, email: activeUser.email, role: activeUser.role, tier: activeUser.tier }
 }
 
 /**

@@ -4,38 +4,29 @@ import { setSql } from "./db"
 
 describe("Quota and Credit Freeze checks", () => {
   let userRows: any[] = []
-  let creditTxRows: any[] = []
+  let userCreditRows: any[] = []
+  let failFreezeLookup = false
 
   beforeEach(() => {
     userRows = []
-    creditTxRows = []
+    userCreditRows = []
+    failFreezeLookup = false
 
     const mockSql: any = (strings: TemplateStringsArray, ...values: any[]) => {
       const q = strings.join("?").replace(/\s+/g, " ").trim().toLowerCase()
 
       // SELECT credits_frozen FROM users
       if (q.includes("from users") && q.includes("credits_frozen")) {
+        if (failFreezeLookup) throw new Error("freeze lookup unavailable")
         const uid = values[0]
         const u = userRows.find(x => x.id === uid)
         return u ? [u] : []
       }
 
-      // credit_transactions queries from getUserBillingSummary
-      if (q.includes("from credit_transactions") && q.includes("sum(amount_dt)")) {
+      if (q.includes("from user_credits")) {
         const uid = values[0]
-        const txs = creditTxRows.filter(t => t.user_id === uid && t.status === "completed")
-        const total_dt = txs.reduce((sum, t) => sum + (t.amount_dt ?? 0), 0)
-        return [{ total_dt }]
-      }
-
-      if (q.includes("from credit_transactions") && q.includes("exists")) {
-        const uid = values[0]
-        const has = creditTxRows.some(t => t.user_id === uid && t.type === "purchase")
-        return [{ has_purchase: has }]
-      }
-
-      if (q.includes("from ai_requests")) {
-        return [{ total_requests: 0, input_tokens: 0, output_tokens: 0, total_usage_cost: 0 }]
+        const balance = userCreditRows.find(x => x.user_id === uid)
+        return balance ? [balance] : []
       }
 
       return []
@@ -46,7 +37,7 @@ describe("Quota and Credit Freeze checks", () => {
 
   test("user with positive credits and credits_frozen = false is allowed", async () => {
     userRows.push({ id: "user-ok", credits_frozen: false, credits_freeze_reason: null })
-    creditTxRows.push({ user_id: "user-ok", amount_dt: 15, type: "purchase", status: "completed" })
+    userCreditRows.push({ user_id: "user-ok", balance_dt: 15, updated_at: new Date().toISOString() })
 
     const res = await checkQuota("user-ok", 0.0001)
     expect(res.allowed).toBe(true)
@@ -55,7 +46,7 @@ describe("Quota and Credit Freeze checks", () => {
 
   test("user with credits_frozen = true is denied with reason: credits_frozen", async () => {
     userRows.push({ id: "user-frozen", credits_frozen: true, credits_freeze_reason: "device_id_collision" })
-    creditTxRows.push({ user_id: "user-frozen", amount_dt: 15, type: "purchase", status: "completed" })
+    userCreditRows.push({ user_id: "user-frozen", balance_dt: 15, updated_at: new Date().toISOString() })
 
     const res = await checkQuota("user-frozen", 0.0001)
     expect(res.allowed).toBe(false)
@@ -65,9 +56,26 @@ describe("Quota and Credit Freeze checks", () => {
 
   test("user with 0 balance is denied with reason: insufficient_credits", async () => {
     userRows.push({ id: "user-zero", credits_frozen: false, credits_freeze_reason: null })
+    userCreditRows.push({ user_id: "user-zero", balance_dt: 0, updated_at: new Date().toISOString() })
 
     const res = await checkQuota("user-zero", 0.0001)
     expect(res.allowed).toBe(false)
     expect(res.reason).toBe("insufficient_credits")
+  })
+
+  test("quota uses the authoritative balance even when ledger and usage rows are empty", async () => {
+    userRows.push({ id: "user-admin-grant", credits_frozen: false, credits_freeze_reason: null })
+    userCreditRows.push({ user_id: "user-admin-grant", balance_dt: 15, updated_at: new Date().toISOString() })
+
+    const res = await checkQuota("user-admin-grant", 0.0001)
+    expect(res.allowed).toBe(true)
+    expect(res.remainingUsd).toBe(5)
+  })
+
+  test("quota lookup errors do not bypass a frozen-credit check", async () => {
+    failFreezeLookup = true
+    userCreditRows.push({ user_id: "user-frozen-db-error", balance_dt: 15, updated_at: new Date().toISOString() })
+
+    await expect(checkQuota("user-frozen-db-error", 0.0001)).rejects.toThrow("freeze lookup unavailable")
   })
 })

@@ -1,8 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test"
 import { Hono } from "hono"
-import { rateLimit, MemoryRateLimiter, acquireStreamSlot, releaseStreamSlot } from "./rate-limit"
+import { rateLimit, memoryRateLimiter, acquireStreamSlot, releaseStreamSlot, checkTokenRateLimit } from "./rate-limit"
 import { getClientIp, isCloudflareIp } from "../lib/client-ip"
 import { setSql } from "../lib/db"
+import { env } from "../lib/env"
 import { checkAuthRateLimit } from "../lib/auth-rate-limit"
 
 describe("Rate Limiting & Attack Defense Tests", () => {
@@ -272,11 +273,165 @@ describe("Rate Limiting & Attack Defense Tests", () => {
     await releaseStreamSlot(userId, slot4.slotId)
   })
 
-  test("Fails closed on DB error for auth rate limiting", async () => {
-    // Force DB to throw error
-    setSql((() => { throw new Error("Database down") }) as any)
+  test("zero stream limit leaves valid requests uncapped", async () => {
+    const userId = "unlimited-streamer"
+    const slots = await Promise.all(Array.from({ length: 8 }, () => acquireStreamSlot(userId, 0)))
+    expect(slots.every(slot => slot.acquired)).toBe(true)
+    expect(slots.every(slot => slot.slotId === undefined)).toBe(true)
+  })
 
-    const result = await checkAuthRateLimit("login", "email", "test@example.com", true)
+  test("Postgres stream-slot acquisition is atomic under a simultaneous burst", async () => {
+    const previousBackend = env.RATE_LIMIT_BACKEND
+    env.RATE_LIMIT_BACKEND = "postgres"
+
+    // Model independent requests hitting the count-then-insert race. A small
+    // delay lets all pre-transaction count queries observe the same state.
+    let transactionTail = Promise.resolve()
+    let advisoryLocks = 0
+    const query = async (strings: TemplateStringsArray, ...values: any[]) => {
+      const q = strings.join("?").replace(/\s+/g, " ").trim().toLowerCase()
+      if (q.includes("pg_advisory_xact_lock")) advisoryLocks++
+      if (q.includes("from active_stream_slots") && q.includes("count(*)")) {
+        const key = values[0]
+        const snapshot = streamSlots.filter(s => s.key === key && s.expires_at > new Date()).length
+        await new Promise(resolve => setTimeout(resolve, 2))
+        return [{ cnt: snapshot }]
+      }
+      if (q.includes("insert into active_stream_slots")) {
+        const key = values[0]
+        const row = { id: `slot-${Math.random()}`, key, expires_at: new Date(Date.now() + 300_000) }
+        streamSlots.push(row)
+        return [{ id: row.id }]
+      }
+      if (q.includes("delete from active_stream_slots") && q.includes("expires_at < now()")) {
+        streamSlots = streamSlots.filter(s => s.expires_at > new Date())
+      }
+      return []
+    }
+    const mockSql: any = Object.assign(query, {
+      begin: async (fn: (tx: typeof mockSql) => Promise<unknown>) => {
+        let release!: () => void
+        const previous = transactionTail
+        transactionTail = new Promise<void>(resolve => { release = resolve })
+        await previous
+        try {
+          return await fn(mockSql)
+        } finally {
+          release()
+        }
+      },
+    })
+    setSql(mockSql)
+
+    try {
+      const decisions = await Promise.all(
+        Array.from({ length: 20 }, () => acquireStreamSlot("burst-user", 1)),
+      )
+      expect(decisions.filter(result => result.acquired)).toHaveLength(1)
+      expect(streamSlots.filter(slot => slot.key === "user:burst-user")).toHaveLength(1)
+      expect(advisoryLocks).toBe(20)
+    } finally {
+      env.RATE_LIMIT_BACKEND = previousBackend
+    }
+  })
+
+  test("tier-aware limits allow a paid CLI burst below its configured threshold", async () => {
+    const previous = {
+      backend: env.RATE_LIMIT_BACKEND,
+      rpm: process.env.GATEWAY_RATE_LIMIT_RPM,
+      proRpm: process.env.GATEWAY_RATE_LIMIT_RPM_PRO,
+    }
+    env.RATE_LIMIT_BACKEND = "memory"
+    memoryRateLimiter.clear()
+    process.env.GATEWAY_RATE_LIMIT_RPM = "0"
+    process.env.GATEWAY_RATE_LIMIT_RPM_PRO = "120"
+    const app = new Hono()
+    app.use("*", async (c, next) => {
+      c.set("apiUser", { id: "pro-cli", email: "pro@example.com", role: "user", tier: "pro" })
+      return next()
+    })
+    app.use("/v1/*", rateLimit(0, 60_000, undefined, true))
+    app.get("/v1/models", c => c.json({ ok: true }))
+
+    try {
+      const statuses = await Promise.all(Array.from({ length: 50 }, async () =>
+        (await app.request("http://localhost:8787/v1/models")).status,
+      ))
+      expect(statuses.every(status => status === 200)).toBe(true)
+      for (let i = 0; i < 30; i++) {
+        expect((await app.request("http://localhost:8787/v1/models")).status).toBe(200)
+      }
+    } finally {
+      memoryRateLimiter.clear()
+      env.RATE_LIMIT_BACKEND = previous.backend
+      if (previous.rpm === undefined) delete process.env.GATEWAY_RATE_LIMIT_RPM
+      else process.env.GATEWAY_RATE_LIMIT_RPM = previous.rpm
+      if (previous.proRpm === undefined) delete process.env.GATEWAY_RATE_LIMIT_RPM_PRO
+      else process.env.GATEWAY_RATE_LIMIT_RPM_PRO = previous.proRpm
+    }
+  })
+
+  test("tier limit returns a clear 429 with Retry-After only after the configured threshold", async () => {
+    const previousBackend = env.RATE_LIMIT_BACKEND
+    const previousProRpm = process.env.GATEWAY_RATE_LIMIT_RPM_PRO
+    env.RATE_LIMIT_BACKEND = "memory"
+    process.env.GATEWAY_RATE_LIMIT_RPM_PRO = "3"
+    memoryRateLimiter.clear()
+
+    const app = new Hono()
+    app.use("*", async (c, next) => {
+      c.set("apiUser", { id: "limited-pro", email: "pro@example.com", role: "user", tier: "pro" })
+      return next()
+    })
+    app.use("/v1/*", rateLimit(0, 60_000, undefined, true))
+    app.get("/v1/models", c => c.json({ ok: true }))
+
+    try {
+      const responses = await Promise.all(Array.from({ length: 4 }, () => app.request("http://localhost:8787/v1/models")))
+      expect(responses.map(response => response.status)).toEqual([200, 200, 200, 429])
+      const denied = responses[3]!
+      const body = await denied.json() as { error: { code: string; limit_reason: string; retry_after: number } }
+      expect(body.error.code).toBe("rate_limit_exceeded")
+      expect(body.error.limit_reason).toBe("requests_per_minute")
+      expect(body.error.retry_after).toBeGreaterThan(0)
+      expect(denied.headers.get("Retry-After")).toBeDefined()
+    } finally {
+      memoryRateLimiter.clear()
+      env.RATE_LIMIT_BACKEND = previousBackend
+      if (previousProRpm === undefined) delete process.env.GATEWAY_RATE_LIMIT_RPM_PRO
+      else process.env.GATEWAY_RATE_LIMIT_RPM_PRO = previousProRpm
+    }
+  })
+
+  test("token throughput reservations count input plus requested output per account", async () => {
+    const previousBackend = env.RATE_LIMIT_BACKEND
+    env.RATE_LIMIT_BACKEND = "memory"
+    memoryRateLimiter.clear()
+    try {
+      const first = await checkTokenRateLimit("user:pro-cli", 70_000, 150_000)
+      const second = await checkTokenRateLimit("user:pro-cli", 70_000, 150_000)
+      const third = await checkTokenRateLimit("user:pro-cli", 70_000, 150_000)
+      const remainingCapacity = await checkTokenRateLimit("user:pro-cli", 10_000, 150_000)
+      const separateUser = await checkTokenRateLimit("user:other", 100_000, 150_000)
+      expect(first.allowed).toBe(true)
+      expect(second.allowed).toBe(true)
+      expect(third.allowed).toBe(false)
+      expect(third.count).toBe(140_000)
+      expect(remainingCapacity.allowed).toBe(true)
+      expect(remainingCapacity.count).toBe(150_000)
+      expect(separateUser.allowed).toBe(true)
+      expect(third.resetAt).toBeGreaterThan(Date.now())
+    } finally {
+      memoryRateLimiter.clear()
+      env.RATE_LIMIT_BACKEND = previousBackend
+    }
+  })
+
+  test("Fails closed on DB error for auth rate limiting", async () => {
+    const failDb: typeof import("../lib/db").withDbResilience = async () => {
+      throw new Error("Database down")
+    }
+    const result = await checkAuthRateLimit("login", "email", "test@example.com", true, failDb)
     // Must fail closed (allowed: false)
     expect(result.allowed).toBe(false)
     expect(result.retryAfterMs).toBe(30_000)

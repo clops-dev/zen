@@ -149,6 +149,16 @@ describe("Auth Route Hardening & Attack Tests", () => {
         return []
       }
 
+      // Bootstrap admin promotion
+      if (q.includes("update users set role = 'admin'")) {
+        const uid = values[0]
+        const u = users.find((x) => x.id === uid)
+        if (!u) return []
+        u.role = "admin"
+        u.status = "active"
+        return [{ ...u }]
+      }
+
       // audit insert
       if (q.includes("insert into audit_logs")) {
         auditLogs.push({
@@ -166,7 +176,7 @@ describe("Auth Route Hardening & Attack Tests", () => {
     setSql(mockSql)
   })
 
-  test("login succeeds regardless of stored account status", async () => {
+  test("login rejects a suspended account", async () => {
     const pwHash = await hashPassword("password123")
     users.push({ id: "user-susp", email: "susp@example.com", password_hash: pwHash, role: "user", status: "suspended" })
 
@@ -176,9 +186,31 @@ describe("Auth Route Hardening & Attack Tests", () => {
       body: JSON.stringify({ email: "susp@example.com", password: "password123" }),
     })
 
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(403)
     const body = await res.json()
-    expect(body.message).toBe("logged in")
+    expect(body.error).toBe("account_suspended")
+    expect(sessions).toHaveLength(0)
+  })
+
+  test("bootstrap admin promotion does not reactivate a suspended account", async () => {
+    const originalAdminEmail = env.ADMIN_EMAIL
+    ;(env as { ADMIN_EMAIL: string }).ADMIN_EMAIL = "susp@example.com"
+    try {
+      const pwHash = await hashPassword("password123")
+      users.push({ id: "user-susp", email: "susp@example.com", password_hash: pwHash, role: "user", status: "suspended" })
+
+      const res = await app.request("http://localhost:8787/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "susp@example.com", password: "password123" }),
+      })
+
+      expect(res.status).toBe(403)
+      expect(users[0].status).toBe("suspended")
+      expect(sessions).toHaveLength(0)
+    } finally {
+      ;(env as { ADMIN_EMAIL: string }).ADMIN_EMAIL = originalAdminEmail
+    }
   })
 
   test("login rotates session id (creates new session row, invalidates old token)", async () => {

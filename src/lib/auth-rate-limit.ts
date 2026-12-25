@@ -78,12 +78,13 @@ export async function checkAuthRateLimit(
   keyType: "ip" | "email",
   keyValue: string,
   isFailure: boolean,
+  runWithDbResilience: typeof withDbResilience = withDbResilience,
 ): Promise<RateLimitResult> {
   if (!keyValue) return { allowed: true }
   const { lockoutAfter, lockoutMs } = getThreshold(endpoint)
 
   try {
-    const rows = await withDbResilience(() => sql`
+    const rows = await runWithDbResilience(() => sql`
       SELECT attempt_count, locked_until, window_start
       FROM auth_rate_limits
       WHERE key_type = ${keyType}
@@ -109,7 +110,7 @@ export async function checkAuthRateLimit(
 
     if (!existing || windowExpired) {
       // Insert or reset row with count=1
-      await withDbResilience(() => sql`
+      await runWithDbResilience(() => sql`
         INSERT INTO auth_rate_limits (key_type, key_value, endpoint, attempt_count, locked_until, window_start, updated_at)
         VALUES (${keyType}, ${keyValue}, ${endpoint}, 1, NULL, now(), now())
         ON CONFLICT (key_type, key_value, endpoint) DO UPDATE
@@ -125,7 +126,7 @@ export async function checkAuthRateLimit(
 
     if (!isFailure) {
       // Success — reset count
-      await withDbResilience(() => sql`
+      await runWithDbResilience(() => sql`
         UPDATE auth_rate_limits
         SET attempt_count = 0, locked_until = NULL, updated_at = now()
         WHERE key_type = ${keyType} AND key_value = ${keyValue} AND endpoint = ${endpoint}
@@ -144,7 +145,7 @@ export async function checkAuthRateLimit(
 
     const lockedUntilDate = lockoutDuration ? new Date(now + lockoutDuration) : null
 
-    await withDbResilience(() => sql`
+    await runWithDbResilience(() => sql`
       UPDATE auth_rate_limits
       SET attempt_count = ${newCount},
           locked_until = ${lockedUntilDate},

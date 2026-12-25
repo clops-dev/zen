@@ -678,10 +678,10 @@ describe("Risk level decisions", () => {
 })
 
 // ---------------------------------------------------------------------------
-// Re-evaluation on use: device_id collision → freeze credits
+// Re-evaluation on use: device_id collision → flag for review without freezing
 // ---------------------------------------------------------------------------
 
-describe("Re-evaluation: device_id collision freezes newer account", () => {
+describe("Re-evaluation: device_id collision flags accounts for review", () => {
   const db = makeMockDb()
 
   beforeEach(() => {
@@ -689,7 +689,7 @@ describe("Re-evaluation: device_id collision freezes newer account", () => {
     setSql(db.mockSql)
   })
 
-  test("same device_id on two accounts: newer account gets credits frozen", async () => {
+  test("same device_id on two accounts flags both without freezing either account", async () => {
     const deviceId = "shared-device-99"
     const deviceHash = abuseHash(deviceId)
 
@@ -715,9 +715,8 @@ describe("Re-evaluation: device_id collision freezes newer account", () => {
     const newerUser = users.find(u => u.id === "newer-user")!
     const olderUser = users.find(u => u.id === "older-user")!
 
-    // Newer account must be frozen
-    expect(newerUser.credits_frozen).toBe(true)
-    // Older account must NOT be frozen
+    // A shared device is a review signal, not proof of abuse; neither user's credits are frozen.
+    expect(newerUser.credits_frozen).toBe(false)
     expect(olderUser.credits_frozen).toBe(false)
 
     // Both accounts should be flagged
@@ -799,4 +798,3 @@ describe("Login signals & email verification tracking", () => {
     expect((signals[0] as any).verified_at).toBeDefined()
   })
 })
-

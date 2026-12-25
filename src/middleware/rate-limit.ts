@@ -2,6 +2,11 @@ import type { MiddlewareHandler, Context } from "hono"
 import { sql, withDbResilience } from "../lib/db"
 import { env } from "../lib/env"
 import { getClientIp } from "../lib/client-ip"
+import {
+  DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER,
+  GATEWAY_TOKEN_LIMIT_WINDOW_MS,
+  gatewayRateLimitRpmFor,
+} from "../lib/rate-limit-config"
 
 export interface RateLimitDecision {
   allowed: boolean
@@ -14,13 +19,13 @@ export class MemoryRateLimiter {
   private windows = new Map<string, { count: number; resetAt: number }>()
   private streamSlots = new Map<string, Set<string>>() // key -> Set of slotIds
 
-  check(key: string, limit: number, windowMs: number, now = Date.now()): RateLimitDecision {
+  check(key: string, limit: number, windowMs: number, now = Date.now(), units = 1): RateLimitDecision {
     const resetAt = Math.floor(now / windowMs) * windowMs + windowMs
     const existing = this.windows.get(key)
     const entry = !existing || existing.resetAt <= now
       ? { count: 0, resetAt }
       : existing
-    entry.count++
+    entry.count += units
     this.windows.set(key, entry)
 
     // Opportunistic cleanup
@@ -32,7 +37,25 @@ export class MemoryRateLimiter {
     return { allowed: entry.count <= limit, count: entry.count, resetAt: entry.resetAt }
   }
 
+  reserve(key: string, limit: number, windowMs: number, units: number, now = Date.now()): RateLimitDecision {
+    const resetAt = Math.floor(now / windowMs) * windowMs + windowMs
+    const existing = this.windows.get(key)
+    const entry = !existing || existing.resetAt <= now ? { count: 0, resetAt } : existing
+    if (entry.count + units > limit) {
+      return { allowed: false, count: entry.count, resetAt: entry.resetAt }
+    }
+    entry.count += units
+    this.windows.set(key, entry)
+    if (this.windows.size > 10_000) {
+      for (const [oldKey, old] of this.windows) {
+        if (old.resetAt <= now) this.windows.delete(oldKey)
+      }
+    }
+    return { allowed: true, count: entry.count, resetAt: entry.resetAt }
+  }
+
   acquireStreamSlot(key: string, maxConcurrent: number): { acquired: boolean; slotId?: string } {
+    if (maxConcurrent <= 0) return { acquired: true }
     let slots = this.streamSlots.get(key)
     if (!slots) {
       slots = new Set()
@@ -93,7 +116,48 @@ export async function checkKeyRateLimit(
   }
 }
 
-export const MAX_CONCURRENT_STREAMS_PER_USER = Number(process.env.MAX_CONCURRENT_STREAMS_PER_USER ?? 5)
+/** Reserve estimated request tokens from a fixed one-minute budget. */
+export async function checkTokenRateLimit(
+  key: string,
+  tokens: number,
+  limit: number,
+  now = Date.now(),
+): Promise<RateLimitDecision> {
+  const windowMs = GATEWAY_TOKEN_LIMIT_WINDOW_MS
+  const windowStart = new Date(Math.floor(now / windowMs) * windowMs)
+  const resetAt = windowStart.getTime() + windowMs
+  if (limit <= 0 || tokens <= 0) return { allowed: true, count: 0, resetAt }
+
+  const tokenKey = `tokens:${key}`
+  if (env.RATE_LIMIT_BACKEND === "memory") {
+    return memoryRateLimiter.reserve(tokenKey, limit, windowMs, tokens, now)
+  }
+
+  try {
+    const rows = await withDbResilience(() => sql`
+      INSERT INTO token_rate_limits (key, window_start, token_count)
+      SELECT ${key}, ${windowStart}, ${tokens} WHERE ${tokens} <= ${limit}
+      ON CONFLICT (key, window_start) DO UPDATE
+        SET token_count = token_rate_limits.token_count + EXCLUDED.token_count
+        WHERE token_rate_limits.token_count + EXCLUDED.token_count <= ${limit}
+      RETURNING token_count
+    `)
+    if (rows.length > 0) {
+      return { allowed: true, count: Number(rows[0]?.token_count ?? tokens), resetAt }
+    }
+    const existingRows = await withDbResilience(() => sql`
+      SELECT token_count FROM token_rate_limits WHERE key = ${key} AND window_start = ${windowStart}
+    `)
+    return { allowed: false, count: Number(existingRows[0]?.token_count ?? 0), resetAt }
+  } catch (err) {
+    console.warn("[rate-limit] token budget DB error, falling back to local memory limiter:", err)
+    return memoryRateLimiter.reserve(tokenKey, limit, windowMs, tokens, now)
+  }
+}
+
+export const MAX_CONCURRENT_STREAMS_PER_USER = Number(
+  process.env.MAX_CONCURRENT_STREAMS_PER_USER ?? DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER,
+)
 
 /**
  * Acquire a concurrency slot for streaming requests.
@@ -103,33 +167,36 @@ export async function acquireStreamSlot(
   userId: string,
   maxConcurrent: number = MAX_CONCURRENT_STREAMS_PER_USER,
 ): Promise<{ acquired: boolean; slotId?: string }> {
+  if (maxConcurrent <= 0) return { acquired: true }
   const key = `user:${userId}`
   if (env.RATE_LIMIT_BACKEND === "memory") {
     return memoryRateLimiter.acquireStreamSlot(key, maxConcurrent)
   }
 
   try {
-    // 1. Prune expired slots for this key
-    await withDbResilience(() => sql`
-      DELETE FROM active_stream_slots WHERE key = ${key} AND expires_at < now()
-    `).catch(() => {})
+    // Serialize acquisitions for this user across replicas. A transaction-
+    // scoped advisory lock closes the former SELECT-count/INSERT race, where
+    // a simultaneous burst could have every request observe an empty set.
+    return await withDbResilience(() => sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`
+      await tx`DELETE FROM active_stream_slots WHERE key = ${key} AND expires_at < now()`
 
-    // 2. Count active
-    const rows = await withDbResilience(() => sql`
-      SELECT count(*)::int AS cnt FROM active_stream_slots WHERE key = ${key} AND expires_at >= now()
-    `)
-    const current = Number(rows[0]?.cnt ?? 0)
-    if (current >= maxConcurrent) {
-      return { acquired: false }
-    }
+      const rows = await tx`
+        SELECT count(*)::int AS cnt FROM active_stream_slots WHERE key = ${key} AND expires_at >= now()
+      `
+      const current = Number(rows[0]?.cnt ?? 0)
+      if (current >= maxConcurrent) return { acquired: false }
 
-    // 3. Insert slot with 5-minute safety expiration
-    const slotRows = await withDbResilience(() => sql`
-      INSERT INTO active_stream_slots (key, expires_at)
-      VALUES (${key}, now() + interval '5 minutes')
-      RETURNING id
-    `)
-    return { acquired: true, slotId: String(slotRows[0]?.id) }
+      // Keep the safety lease longer than the app's hard stream timeout so a
+      // legitimate long-running stream cannot lose its slot while still open.
+      const leaseMs = env.UPSTREAM_MAX_STREAM_DURATION_MS + 60_000
+      const slotRows = await tx`
+        INSERT INTO active_stream_slots (key, expires_at)
+        VALUES (${key}, now() + (${leaseMs} * interval '1 millisecond'))
+        RETURNING id
+      `
+      return { acquired: true, slotId: String(slotRows[0]?.id) }
+    }))
   } catch (err) {
     // Safe default: fall back to memory limiter
     return memoryRateLimiter.acquireStreamSlot(key, maxConcurrent)
@@ -171,17 +238,21 @@ export const rateLimit = (
   limit: number,
   windowMs: number,
   ipLimit?: number,
+  tierAware = false,
 ): MiddlewareHandler => async (c, next) => {
   const user = c.var.apiUser
   if (!user) return c.json({ error: "unauthorized" }, 401)
-  if (limit === 0) return next()
+  const effectiveUserLimit = tierAware
+    ? gatewayRateLimitRpmFor({ role: user.role, tier: user.tier }, limit)
+    : limit
+  if (effectiveUserLimit === 0) return next()
 
   const ip = getClientIp(c)
-  const effectiveIpLimit = ipLimit ?? Math.max(limit, 60)
+  const effectiveIpLimit = ipLimit ?? Math.max(effectiveUserLimit, 60)
   const now = Date.now()
 
   // 1. Check user/API-key limit
-  const userDecision = await checkKeyRateLimit(`user:${user.id}`, limit, windowMs, now)
+  const userDecision = await checkKeyRateLimit(`user:${user.id}`, effectiveUserLimit, windowMs, now)
   // 2. Check IP limit independently
   const ipDecision = await checkKeyRateLimit(`ip:${ip}`, effectiveIpLimit, windowMs, now)
 
@@ -193,15 +264,16 @@ export const rateLimit = (
     const isUserLimit = !userDecision.allowed
 
     c.header("Retry-After", String(retryAfterSec))
-    c.header("X-RateLimit-Limit-Requests", String(isUserLimit ? limit : effectiveIpLimit))
+    c.header("X-RateLimit-Limit-Requests", String(isUserLimit ? effectiveUserLimit : effectiveIpLimit))
     c.header("X-RateLimit-Remaining-Requests", "0")
     c.header("X-RateLimit-Reset-Requests", String(windowResetAt))
 
     const errorBody = {
       error: {
-        message: `Rate limit exceeded: ${isUserLimit ? limit : effectiveIpLimit} requests per ${Math.round(windowMs / 1000)}s window. Please retry after ${retryAfterSec}s.`,
+        message: `Rate limit exceeded: ${isUserLimit ? effectiveUserLimit : effectiveIpLimit} requests per ${Math.round(windowMs / 1000)}s window. Please retry after ${retryAfterSec}s.`,
         type: "rate_limit_exceeded",
         code: "rate_limit_exceeded",
+        limit_reason: isUserLimit ? "requests_per_minute" : "ip_requests_per_minute",
         retry_after: retryAfterSec,
       },
     }

@@ -359,7 +359,7 @@ adminApi.post("/users", async (c) => {
 const userUpdateSchema = z.object({
   role: z.enum(["user", "admin"]).optional(),
   tier: z.enum(["free", "pro", "enterprise"]).optional(),
-  status: z.enum(["active"]).optional(),
+  status: z.enum(["active", "suspended"]).optional(),
   subscription_price_usd: z.coerce.number().min(0).optional(),
   token_budget_monthly: z.coerce.number().int().min(0).optional(),
   spending_cap_usd: z.coerce.number().min(0).optional().nullable(),
@@ -382,16 +382,15 @@ adminApi.patch("/users/:id", async (c) => {
       invalidateActiveUserCache(id)
     }
     if (parsed.data.status) {
-      try {
-        await sql`UPDATE users SET status = ${parsed.data.status} WHERE id = ${id}`
-      } catch {}
+      await sql`UPDATE users SET status = ${parsed.data.status} WHERE id = ${id}`
+      await revokeAllUserSessions(id)
+      invalidateActiveUserCache(id)
     }
     if (
-      parsed.data.tier || parsed.data.status || parsed.data.subscription_price_usd !== undefined || parsed.data.token_budget_monthly !== undefined ||
+      parsed.data.tier || parsed.data.subscription_price_usd !== undefined || parsed.data.token_budget_monthly !== undefined ||
       parsed.data.spending_cap_usd !== undefined || parsed.data.spending_cap_enabled !== undefined || parsed.data.spending_cap_period !== undefined
     ) {
       const tier = parsed.data.tier ?? null
-      const status = parsed.data.status ?? null
       const subPrice = parsed.data.subscription_price_usd !== undefined ? parsed.data.subscription_price_usd : null
       const budget = parsed.data.token_budget_monthly ?? null
       const capUsd = parsed.data.spending_cap_usd !== undefined ? parsed.data.spending_cap_usd : null
@@ -405,7 +404,6 @@ adminApi.patch("/users/:id", async (c) => {
           VALUES (${id}, ${parsed.data.tier ?? "free"}, ${parsed.data.status ?? "active"}, ${subPrice ?? 0}, ${parsed.data.token_budget_monthly ?? 50000}, ${capUsd}, ${parsed.data.spending_cap_enabled ?? false}, ${parsed.data.spending_cap_period ?? "monthly"})
           ON CONFLICT (user_id) DO UPDATE SET
             tier = COALESCE(${tier}::text, subscriptions.tier),
-            status = COALESCE(${status}::text, subscriptions.status),
             subscription_price_usd = CASE WHEN ${parsed.data.subscription_price_usd !== undefined} THEN ${subPrice}::numeric ELSE subscriptions.subscription_price_usd END,
             token_budget_monthly = COALESCE(${budget}::bigint, subscriptions.token_budget_monthly),
             spending_cap_usd = CASE WHEN ${parsed.data.spending_cap_usd !== undefined} THEN ${capUsd}::numeric ELSE subscriptions.spending_cap_usd END,
@@ -418,7 +416,6 @@ adminApi.patch("/users/:id", async (c) => {
           VALUES (${id}, ${parsed.data.tier ?? "free"}, ${parsed.data.status ?? "active"}, ${parsed.data.token_budget_monthly ?? 50000}, ${capUsd}, ${parsed.data.spending_cap_enabled ?? false}, ${parsed.data.spending_cap_period ?? "monthly"})
           ON CONFLICT (user_id) DO UPDATE SET
             tier = COALESCE(${tier}::text, subscriptions.tier),
-            status = COALESCE(${status}::text, subscriptions.status),
             token_budget_monthly = COALESCE(${budget}::bigint, subscriptions.token_budget_monthly),
             spending_cap_usd = CASE WHEN ${parsed.data.spending_cap_usd !== undefined} THEN ${capUsd}::numeric ELSE subscriptions.spending_cap_usd END,
             spending_cap_enabled = CASE WHEN ${parsed.data.spending_cap_enabled !== undefined} THEN ${capEnabled}::boolean ELSE subscriptions.spending_cap_enabled END,
@@ -2256,7 +2253,7 @@ adminApi.get("/flagged-accounts", async (c) => {
 })
 
 const flaggedActionSchema = z.object({
-  action: z.enum(["approve", "freeze_credits"]),
+  action: z.enum(["approve", "freeze_credits", "suspend", "unsuspend"]),
 })
 
 adminApi.post("/flagged-accounts/:userId/action", async (c) => {
@@ -2272,6 +2269,30 @@ adminApi.post("/flagged-accounts/:userId/action", async (c) => {
   try {
     const [user] = await sql`SELECT id, email, status, credits_frozen FROM users WHERE id = ${userId}`
     if (!user) return jsonError(c, 404, "user_not_found")
+
+    if (action === "unsuspend") {
+      await sql`
+        UPDATE flagged_accounts
+        SET status = 'approved', reviewed_by = ${session.userId}, reviewed_at = now()
+        WHERE user_id = ${userId}
+      `
+      await sql`
+        UPDATE users
+        SET status = 'active', credits_frozen = false, credits_freeze_reason = NULL
+        WHERE id = ${userId}
+      `
+      invalidateActiveUserCache(userId)
+      await audit({
+        actorId: session.userId,
+        actorEmail: adminEmail,
+        action: "user.enable",
+        resource: "user",
+        resourceId: userId,
+        ip: ip(c),
+        metadata: { target_email: user.email },
+      })
+      return c.json({ success: true, action: "unsuspended" })
+    }
 
     if (action === "approve") {
       await sql`
@@ -2319,10 +2340,35 @@ adminApi.post("/flagged-accounts/:userId/action", async (c) => {
       return c.json({ success: true, action: "frozen" })
     }
 
+    if (action === "suspend") {
+      await sql`
+        UPDATE flagged_accounts
+        SET status = 'suspended', reviewed_by = ${session.userId}, reviewed_at = now()
+        WHERE user_id = ${userId}
+      `
+      await sql`
+        UPDATE users
+        SET status = 'suspended', credits_frozen = true, credits_freeze_reason = 'admin_suspended'
+        WHERE id = ${userId}
+      `
+      await revokeAllUserSessions(userId)
+      invalidateActiveUserCache(userId)
+      await audit({
+        actorId: session.userId,
+        actorEmail: adminEmail,
+        action: "user.disable",
+        resource: "user",
+        resourceId: userId,
+        ip: ip(c),
+        metadata: { target_email: user.email },
+      })
+      return c.json({ success: true, action: "suspended" })
+    }
+
     return jsonError(c, 400, "invalid_action")
   } catch (err) {
     return jsonError(c, 500, "flagged_action_failed", err instanceof Error ? err.message : String(err))
   }
 })
 
-
+

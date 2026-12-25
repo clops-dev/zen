@@ -438,14 +438,14 @@ auth.post("/login", async (c) => {
     )
   }
 
-  const rows = await withDbResilience(() => sql`SELECT id, email, password_hash, role FROM users WHERE lower(email) = ${email}`)
+  const rows = await withDbResilience(() => sql`SELECT id, email, password_hash, role, status FROM users WHERE lower(email) = ${email}`)
   if (rows.length === 0) {
     // Constant-time dummy verify (non-enumerable)
     await verifyDummyPassword(password)
     return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401)
   }
 
-  let user = rows[0] as { id: string; password_hash: string; role: "user" | "admin"; email: string }
+  let user = rows[0] as { id: string; password_hash: string; role: "user" | "admin"; email: string; status: string }
   const ok = await verifyPassword(password, user.password_hash)
   if (!ok) {
     // Record failure for lockout
@@ -474,16 +474,20 @@ auth.post("/login", async (c) => {
 
   const loginEmail = normalizeEmail(user.email ?? email)
   const isBootstrapAdmin = loginEmail === normalizeEmail(env.ADMIN_EMAIL)
-  if (isBootstrapAdmin && user.role !== "admin") {
+  if (isBootstrapAdmin && user.role !== "admin" && user.status === "active") {
     const [promoted] = await withDbResilience(() => sql`
       UPDATE users SET role = 'admin', status = 'active'
       WHERE id = ${user.id}
-      RETURNING id, email, password_hash, role
+      RETURNING id, email, password_hash, role, status
     `)
     if (promoted) {
       user = promoted as typeof user
       invalidateActiveUserCache(user.id)
     }
+  }
+
+  if (user.status !== "active") {
+    return c.json({ error: "account_suspended", message: "This account is not active. Please contact support." }, 403)
   }
 
   const activeUser = user

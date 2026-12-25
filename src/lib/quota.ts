@@ -1,6 +1,6 @@
 import { sql, withDbResilience } from "./db"
 import type { ComplexityTier } from "./db"
-import { getUserBillingSummary } from "./credits"
+import { getBalance } from "./credits"
 
 export interface QuotaStatus {
   allowed: boolean
@@ -23,7 +23,7 @@ export function monthStart(): Date {
 export async function checkQuota(userId: string, estimatedCostUsd = 0.0001): Promise<QuotaStatus> {
   const userRows = await withDbResilience(() => sql`
     SELECT credits_frozen, credits_freeze_reason FROM users WHERE id = ${userId} LIMIT 1
-  `).catch(() => [])
+  `)
 
   if (userRows[0]?.credits_frozen) {
     return {
@@ -34,8 +34,8 @@ export async function checkQuota(userId: string, estimatedCostUsd = 0.0001): Pro
     }
   }
 
-  const summary = await getUserBillingSummary(userId)
-  const remainingUsd = summary.remaining_credits
+  const balance = await getBalance(userId)
+  const remainingUsd = balance.balance_usd_value
 
   if (remainingUsd <= 0 || remainingUsd < estimatedCostUsd) {
     return {

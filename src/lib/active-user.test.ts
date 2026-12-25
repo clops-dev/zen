@@ -12,6 +12,7 @@ describe("getActiveUser", () => {
   interface MockSub {
     user_id: string
     status: string
+    tier?: "free" | "pro" | "enterprise"
   }
 
   let users: MockUser[] = []
@@ -38,6 +39,7 @@ describe("getActiveUser", () => {
             email: u.email,
             role: u.role,
             user_status: u.status,
+            user_tier: s?.tier ?? "free",
             sub_status: s ? s.status : "active",
           },
         ]
@@ -56,6 +58,14 @@ describe("getActiveUser", () => {
     expect(res?.id).toBe("user-1")
     expect(res?.email).toBe("user1@example.com")
     expect(res?.role).toBe("user")
+    expect(res?.tier).toBe("free")
+  })
+
+  test("returns the assigned subscription tier for tier-aware gateway limits", async () => {
+    users.push({ id: "pro-user", email: "pro@example.com", role: "user", status: "active" })
+    subs.push({ user_id: "pro-user", status: "active", tier: "pro" })
+
+    expect((await getActiveUser("pro-user"))?.tier).toBe("pro")
   })
 
   test("returns null if user does not exist", async () => {
@@ -63,11 +73,11 @@ describe("getActiveUser", () => {
     expect(res).toBeNull()
   })
 
-  test("returns a user regardless of stored status", async () => {
+  test("returns null when the account has been suspended by an administrator", async () => {
     users.push({ id: "user-suspended", email: "susp@example.com", role: "user", status: "suspended" })
 
     const res = await getActiveUser("user-suspended")
-    expect(res?.id).toBe("user-suspended")
+    expect(res).toBeNull()
   })
 
   test("returns null if user status is deleted", async () => {
@@ -78,7 +88,7 @@ describe("getActiveUser", () => {
     expect(res).toBeNull()
   })
 
-  test("returns a user regardless of subscription status", async () => {
+  test("does not block access for a subscription status change", async () => {
     users.push({ id: "user-sub-suspended", email: "sub-susp@example.com", role: "user", status: "active" })
     subs.push({ user_id: "user-sub-suspended", status: "suspended" })
 

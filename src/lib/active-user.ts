@@ -1,9 +1,11 @@
 import { sql, withDbResilience } from "./db"
+import type { SubscriptionTier } from "./rate-limit-config"
 
 export interface ActiveUser {
   id: string
   email: string
   role: "user" | "admin"
+  tier: SubscriptionTier
   status: string
 }
 
@@ -35,8 +37,10 @@ export async function getActiveUserDetailed(userId: string): Promise<ActiveUserL
 
   try {
     const rows = await withDbResilience(() => sql`
-       SELECT u.id, u.email, u.role, COALESCE(u.status, 'active') AS user_status
-       FROM users u
+       SELECT u.id, u.email, u.role, COALESCE(s.tier, 'free') AS user_tier,
+              COALESCE(u.status, 'active') AS user_status
+        FROM users u
+        LEFT JOIN subscriptions s ON s.user_id = u.id
 
       WHERE u.id = ${userId}
       LIMIT 1
@@ -50,7 +54,7 @@ export async function getActiveUserDetailed(userId: string): Promise<ActiveUserL
     const row = rows[0]
     const userStatus = String(row.user_status ?? "active").toLowerCase()
 
-    if (userStatus === "deleted") {
+    if (userStatus === "deleted" || userStatus === "suspended") {
       activeUserCache.set(userId, { user: null, expiresAt: now + 5000 })
       return { user: null, error: null }
     }
@@ -59,6 +63,7 @@ export async function getActiveUserDetailed(userId: string): Promise<ActiveUserL
       id: String(row.id),
       email: String(row.email),
       role: row.role === "admin" ? "admin" : "user",
+      tier: row.user_tier === "pro" || row.user_tier === "enterprise" ? row.user_tier : "free",
       status: userStatus,
     }
 

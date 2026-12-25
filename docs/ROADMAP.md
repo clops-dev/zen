@@ -157,7 +157,7 @@ Today's hot path does ≥ 7 sequential DB round-trips before dispatch: API-key l
 ## Phase 5 — Billing, abuse & auth hardening (Week 4–5) 🟠
 
 ### 5A. Billing you can trust
-- [ ] **P5.1** 🔴 **Single source of truth:** `user_credits` is authoritative. Remove the derived "purchased − SUM(cost)" gate.
+- [x] **P5.1** 🔴 **Single source of truth:** `user_credits` is authoritative. Remove the derived "purchased − SUM(cost)" gate.
 - [ ] **P5.2** 🔴 **Reserve → settle:** before dispatch, atomically `UPDATE user_credits SET balance = balance - :reserve WHERE balance >= :reserve`. The reserve is estimated from input tokens + capped `max_tokens` at the model's prices. After completion, settle: refund the difference or charge the overage.
 - [ ] **P5.3** 🟠 Make the ledger **idempotent** with a unique constraint on `request_id` per usage row, so retries and replays can't double-charge.
 - [ ] **P5.4** 🟠 Add a nightly reconciliation job: ledger vs. balance vs. upstream invoices.
