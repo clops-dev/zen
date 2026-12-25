@@ -45,20 +45,13 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Baseline: .env was committed in the initial commit and contains
-          # live credentials. Until git history is rewritten the scan will
-          # detect those. We acknowledge this pre-existing finding here and
-          # track it separately. New secrets in new commits will still fail.
+          # Blocking. The known findings in history are listed, one by one, in
+          # .gitleaksignore; anything else fails the build.
           GITLEAKS_ENABLE_COMMENTS: false
-        continue-on-error: true   # remove once history is rewritten
-        # TODO: set continue-on-error: false after:
-        #   1. git history has been purged of .env (see SECURITY.md)
-        #   2. all credentials have been rotated
 
       - name: Report secret scan status
         if: always()
         run: |
-          echo "::notice::Secret scan complete. If findings are reported, check SECURITY.md for remediation steps."
           echo "::warning::Pre-existing: .env with live credentials is in git history. Rotate credentials and rewrite history per SECURITY.md."
 
   # ---------------------------------------------------------------------------

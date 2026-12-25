@@ -65,6 +65,7 @@ On each Gateway VM:
    ```ini
    DATABASE_URL=postgresql://user:pass@ep-xxx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require
    SESSION_SECRET=64_char_hex_secret_here
+   PROVIDER_KEY_SECRET=another_64_char_hex_secret_here   # must differ from SESSION_SECRET
    ADMIN_EMAIL=admin@yourdomain.com
    ADMIN_PASSWORD=change_me_on_first_login
    PORT=8787

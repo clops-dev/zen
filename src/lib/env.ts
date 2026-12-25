@@ -78,6 +78,22 @@ export const envSchema = z.object({
   // e.g. http://localhost:8787/auth/google/callback (dev)
   //      https://yourdomain.com/auth/google/callback (prod)
   GOOGLE_CALLBACK_URL: z.string().url().optional(),
+
+  // Encrypts provider API keys in the database. Required in production, as its
+  // own value: sharing SESSION_SECRET would tie the provider keys to a secret
+  // that is meant to be rotated.
+  NODE_ENV: z.string().optional(),
+  PROVIDER_KEY_SECRET: z.string().optional(),
+}).superRefine((value, ctx) => {
+  if (value.NODE_ENV !== "production") return
+  const problem = !value.PROVIDER_KEY_SECRET
+    ? "is required in production"
+    : value.PROVIDER_KEY_SECRET.length < 32
+      ? "must be at least 32 characters"
+      : value.PROVIDER_KEY_SECRET === value.SESSION_SECRET
+        ? "must differ from SESSION_SECRET"
+        : null
+  if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["PROVIDER_KEY_SECRET"], message: problem })
 })
 
 const parsed = envSchema.parse(process.env)

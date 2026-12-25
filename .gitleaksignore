@@ -1,0 +1,6 @@
+# Known findings in history, all from a .env file that is no longer tracked.
+# The credentials must be rotated; ignoring them here does not make them safe.
+# Remove these lines once the history is rewritten. Anything new fails CI.
+ebe3082668c3dec303a57606a98d0f1a2cdd0616:.env:generic-api-key:23
+ebe3082668c3dec303a57606a98d0f1a2cdd0616:.env:generic-api-key:28
+1be25669b52e374a9ec5eacfe79b7d9a3825e523:.env:generic-api-key:8

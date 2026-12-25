@@ -105,6 +105,7 @@ services:
       # .env.production must exist in production deployments and must contain:
       #   DATABASE_URL=<neon-connection-string>
       #   SESSION_SECRET=<64-char hex>
+      #   PROVIDER_KEY_SECRET=<another 64-char hex, required in production>
       #   ADMIN_EMAIL=<admin@yourdomain.com>
       #   ADMIN_PASSWORD=<strong-password>
       #   ADMIN_MFA_REQUIRED=true  # set false only for dev/small deployments
