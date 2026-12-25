@@ -20,14 +20,9 @@
  */
 
 import postgres from "postgres"
-import { readdir, readFile } from "node:fs/promises"
-import path from "node:path"
-import { fileURLToPath } from "node:url"
+import { runMigrations } from "../../src/lib/migrate"
 import { generateApiKey } from "../../src/lib/apikeys"
 import { hashPassword } from "../../src/lib/password"
-
-const here = path.dirname(fileURLToPath(import.meta.url))
-const migrationsDir = path.resolve(here, "..", "..", "migrations")
 
 export interface SeedUser {
   id: string
@@ -79,7 +74,8 @@ export interface TestDb {
   cleanup(): Promise<void>
 }
 
-export async function createTestDb(): Promise<TestDb> {
+/** A new database without any table. */
+export async function createEmptyDb(): Promise<{ sql: ReturnType<typeof postgres>; url: string; cleanup(): Promise<void> }> {
   const dbUrl = process.env.TEST_DATABASE_URL
   if (!dbUrl) {
     throw new Error("TEST_DATABASE_URL must be set to run database integration tests.")
@@ -96,15 +92,30 @@ export async function createTestDb(): Promise<TestDb> {
   target.pathname = `/${name}`
   const url = target.toString()
 
-  // 1. Run all migrations using a dedicated max: 1 connection so raw BEGIN/COMMIT is safe
+  const sql = postgres(url, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
+  return {
+    sql,
+    url,
+    async cleanup() {
+      await sql.end({ timeout: 3 })
+      const admin = postgres(dbUrl, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
+      try {
+        await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
+      } finally {
+        await admin.end({ timeout: 5 })
+      }
+    },
+  }
+}
+
+export async function createTestDb(): Promise<TestDb> {
+  const empty = await createEmptyDb()
+  const url = empty.url
+
+  // 1. Run all migrations, with the runner that production uses.
   const migrationSql = postgres(url, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
   try {
-    await migrationSql`CREATE TABLE schema_migrations (filename text PRIMARY KEY, applied_at timestamptz DEFAULT now())`
-    const files = (await readdir(migrationsDir)).filter((f) => f.endsWith(".sql")).sort()
-    for (const file of files) {
-      await migrationSql.unsafe(await readFile(path.join(migrationsDir, file), "utf8"))
-      await migrationSql`INSERT INTO schema_migrations (filename) VALUES (${file})`
-    }
+    await runMigrations(migrationSql)
     // Migrations seed real public providers. Tests must never contact them.
     await migrationSql`UPDATE providers SET enabled = false`
   } finally {
@@ -251,12 +262,7 @@ export async function createTestDb(): Promise<TestDb> {
 
   async function cleanup(): Promise<void> {
     await sql.end({ timeout: 3 })
-    const root = postgres(dbUrl!, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
-    try {
-      await root.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
-    } finally {
-      await root.end({ timeout: 5 })
-    }
+    await empty.cleanup()
   }
 
   return { sql, url, seedUser, seedProvider, seedModel, drift, settled, cleanup }

@@ -29,10 +29,12 @@ export async function bootstrapConfiguredAdmin({
     const passwordHash = await hashPassword(password)
     const [created] = await sql`
       INSERT INTO users (email, password_hash, role, status)
-      VALUES (${email}, ${passwordHash}, 'admin', 'active') RETURNING id
+      VALUES (${email}, ${passwordHash}, 'admin', 'active')
+      ON CONFLICT DO NOTHING RETURNING id
     `
-    adminUser = created
-    passwordSynced = true
+    // Nothing returned: another replica created it between the two statements.
+    adminUser = created ?? (await sql`SELECT id FROM users WHERE lower(email) = lower(${email}) LIMIT 1`)[0]
+    passwordSynced = Boolean(created)
   }
   await sql`
     INSERT INTO subscriptions (user_id, tier, status, token_budget_monthly)

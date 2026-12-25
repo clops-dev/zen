@@ -93,8 +93,21 @@ jobs:
 
       # ── Typecheck ──────────────────────────────────────────────────────────
       # P1.5: zero-error baseline. Any tsc error fails the build.
+      - name: Install portal dependencies
+        run: cd zencode && bun install --frozen-lockfile
+
       - name: Typecheck (zero errors required)
         run: bun run typecheck
+
+      # Runs the real entry point: empty database, two replicas, upgrade.
+      - name: Clean database boot
+        run: bun test ./test/gateway/boot.test.ts
+        env:
+          DATABASE_URL: "postgresql://zen_test:zen_test@localhost:5432/zen_test"
+          TEST_DATABASE_URL: "postgresql://zen_test:zen_test@localhost:5432/zen_test"
+          SESSION_SECRET: "00000000000000000000000000000000"
+          ADMIN_EMAIL: "admin@test.com"
+          ADMIN_PASSWORD: "testpassword"
 
       # ── Tests ──────────────────────────────────────────────────────────────
       - name: Run tests

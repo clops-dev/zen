@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { sql } from "./db"
+import { sql as pool } from "./db"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const migrationsDir = path.resolve(here, "..", "..", "migrations")
@@ -39,11 +39,19 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export async function runMigrations(): Promise<{ applied: string[] }> {
+/** Remove the `BEGIN;` and `COMMIT;` lines that some applied migrations contain.
+ * The runner owns the transaction: a nested COMMIT would end it, and with it
+ * the lock and the all-or-nothing guarantee. `BEGIN` without a semicolon, as in
+ * a DO block, is left alone. */
+export function withoutTransaction(body: string): string {
+  return body.replace(/^[ \t]*(BEGIN|COMMIT)[ \t]*;[ \t]*(--.*)?\r?$/gim, "")
+}
+
+export async function runMigrations(sql: typeof pool = pool): Promise<{ applied: string[] }> {
   let lastErr: unknown
   for (let attempt = 1; attempt <= COLD_START_RETRIES; attempt++) {
     try {
-      return await runMigrationsOnce()
+      return await runMigrationsOnce(sql)
     } catch (err) {
       lastErr = err
       if (!isColdStartError(err) || attempt === COLD_START_RETRIES) {
@@ -59,14 +67,7 @@ export async function runMigrations(): Promise<{ applied: string[] }> {
   throw lastErr
 }
 
-async function runMigrationsOnce(): Promise<{ applied: string[] }> {
-  await sql`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      filename text PRIMARY KEY,
-      applied_at timestamptz DEFAULT now()
-    )
-  `
-
+async function runMigrationsOnce(sql: typeof pool): Promise<{ applied: string[] }> {
   let files: string[]
   try {
     files = (await readdir(migrationsDir)).filter((f) => f.endsWith(".sql")).sort()
@@ -83,6 +84,13 @@ async function runMigrationsOnce(): Promise<{ applied: string[] }> {
   const newly: string[] = []
   await sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(74839281)`
+    // Under the lock: two replicas creating it at once would collide.
+    await tx`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        filename text PRIMARY KEY,
+        applied_at timestamptz DEFAULT now()
+      )
+    `
 
     const applied = await tx<{ filename: string }[]>`SELECT filename FROM schema_migrations`
     const appliedSet = new Set(applied.map((r) => r.filename))
@@ -91,7 +99,7 @@ async function runMigrationsOnce(): Promise<{ applied: string[] }> {
       if (appliedSet.has(file)) continue
       const body = await readFile(path.join(migrationsDir, file), "utf8")
       try {
-        await tx.unsafe(body)
+        await tx.unsafe(withoutTransaction(body))
       } catch (err) {
         const wrapped = new Error(
           `migration ${file} failed: ${err instanceof Error ? err.message : String(err)}`,
