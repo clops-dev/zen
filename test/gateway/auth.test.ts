@@ -241,7 +241,7 @@ describe("rate limit", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "fake/ok",
+        model: "zen/auto",
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }),
@@ -272,7 +272,7 @@ describe("rate limit", () => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "fake/ok",
+          model: "zen/auto",
           messages: [{ role: "user", content: `hello ${i}` }],
           stream: false,
         }),
@@ -317,7 +317,7 @@ describe("credits and quota", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "fake/ok",
+        model: "zen/auto",
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }),
@@ -336,7 +336,7 @@ describe("credits and quota", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "fake/ok",
+        model: "zen/auto",
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }),
@@ -346,9 +346,7 @@ describe("credits and quota", () => {
   })
 
   test("concurrency overdraw: N parallel requests against small balance", async () => {
-    // P1.3.4 — measure how much overdraw occurs today.
-    // We give the user a tiny balance (1 DT) and fire N concurrent requests.
-    // Expected: post-Phase5 = 0 overdraw; currently = possibly significant.
+    // Once a baseline measure of the overdraw, now the proof that it is gone.
     const u = await db.seedUser({ creditsDt: 1 }) // 1 DT ≈ $0.33 USD
     const CONCURRENCY = 10
 
@@ -360,7 +358,7 @@ describe("credits and quota", () => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "fake/ok",
+          model: "zen/auto",
           messages: [{ role: "user", content: "hello" }],
           stream: false,
         }),
@@ -371,17 +369,17 @@ describe("credits and quota", () => {
     const statuses = responses.map(r => r.status)
 
     const succeeded = statuses.filter(s => s === 200).length
-    const denied = statuses.filter(s => s === 402 || s === 502).length
+    const denied = statuses.filter(s => s === 402 || s === 429).length
 
     // Record for baseline.md
     console.log(`[P1.3.4] concurrency=${CONCURRENCY} balance=1dt succeeded=${succeeded} denied=${denied}`)
 
-    // With balance = 1 DT and a normal request costing ~0.001 DT,
-    // checkQuota only checks if balance > 0 — all 10 could pass quota check
-    // before any deduction. This is the known overdraw problem.
-    // We document the observed value; Phase 5 (P5.2) will fix it.
-    expect(typeof succeeded).toBe("number") // baseline metric
+    expect(succeeded).toBeGreaterThan(0)
     expect(denied + succeeded).toBe(CONCURRENCY)
+    expect(await db.settled(u.id, succeeded)).toHaveLength(succeeded)
+    expect(await db.drift()).toEqual([])
+    const [credits] = await db.sql`SELECT balance_dt FROM user_credits WHERE user_id = ${u.id}`
+    expect(Number(credits!.balance_dt)).toBeGreaterThanOrEqual(0)
   })
 })
 

@@ -31,6 +31,11 @@
  *   double_encoded_tool_args— Tool call with double-JSON-encoded arguments
  *   usage_missing           — Normal response body but no usage field
  *   huge_response           — ~64 KB of content
+ *   metered                 — Up to 1000 tokens, never more than max_tokens, with exact usage
+ *   two_tools               — Two parallel tool calls in one streamed answer
+ *   endless                 — One chunk every 10 ms until the client goes away
+ *   usage_missing_nonstream — Complete JSON answer without a usage field
+ *   error_mid_stream        — One chunk, then an error event
  */
 
 export interface RecordedRequest {
@@ -104,6 +109,77 @@ function sleep(ms: number): Promise<void> {
 type ScenarioHandler = (req: Request, rec: RecordedRequest) => Response | Promise<Response>
 
 const scenarios: Record<string, ScenarioHandler> = {
+  metered: (_req, rec) => {
+    const body = rec.body as { max_tokens?: number; stream?: boolean }
+    const total = Math.min(body.max_tokens ?? 1000, 1000)
+    const usage = { prompt_tokens: 10, completion_tokens: total, total_tokens: total + 10 }
+    const finish_reason = total < 1000 ? "length" : "stop"
+    const id = `chatcmpl-fake-${Date.now()}`
+    rec.respondedAt = Date.now()
+    if (!body.stream) {
+      return Response.json({
+        id, object: "chat.completion", created: 0, model: "metered", usage,
+        choices: [{ index: 0, message: { role: "assistant", content: " token".repeat(total) }, finish_reason }],
+      })
+    }
+    const stream = new ReadableStream({
+      async start(ctrl) {
+        for (let left = total; left > 0; left -= 100) {
+          try { ctrl.enqueue(sse(textChunk(id, "metered", " token".repeat(Math.min(100, left))))) } catch { return }
+          await sleep(2)
+        }
+        try {
+          ctrl.enqueue(sse(textChunk(id, "metered", "", finish_reason)))
+          ctrl.enqueue(sse({ ...baseChunk(id, "metered"), choices: [], usage }))
+          ctrl.enqueue(DONE)
+          ctrl.close()
+        } catch { /* client aborted */ }
+      },
+      cancel() { rec.clientAborted = true },
+    })
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } })
+  },
+
+  two_tools: (_req, rec) => {
+    rec.respondedAt = Date.now()
+    const call = (index: number, name: string) => ({
+      ...baseChunk("chatcmpl-tools", "fake"),
+      choices: [{ index: 0, delta: { tool_calls: [{ index, id: `call_${index}`, type: "function", function: { name, arguments: "{}" } }] }, finish_reason: null }],
+    })
+    const chunks = [call(0, "read"), call(1, "list"), textChunk("chatcmpl-tools", "fake", "", "tool_calls")]
+    const text = chunks.map((data) => `data: ${JSON.stringify(data)}\n\n`).join("") + "data: [DONE]\n\n"
+    return new Response(text, { headers: { "content-type": "text/event-stream" } })
+  },
+
+  endless: (_req, rec) => {
+    const stream = new ReadableStream({
+      async start(ctrl) {
+        rec.respondedAt = Date.now()
+        while (!rec.clientAborted) {
+          try { ctrl.enqueue(sse(textChunk("chatcmpl-endless", "endless", " token"))) } catch { return }
+          await sleep(10)
+        }
+      },
+      cancel() { rec.clientAborted = true },
+    })
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } })
+  },
+
+  usage_missing_nonstream: (_req, rec) => {
+    rec.respondedAt = Date.now()
+    return Response.json({
+      id: "chatcmpl-nousage", object: "chat.completion", created: 0, model: "fake",
+      choices: [{ index: 0, message: { role: "assistant", content: "Hello world" }, finish_reason: "stop" }],
+    })
+  },
+
+  error_mid_stream: (_req, rec) => {
+    rec.respondedAt = Date.now()
+    const text = [textChunk("chatcmpl-err", "fake", "first"), { error: { message: "overloaded", type: "server_error" } }]
+      .map((data) => `data: ${JSON.stringify(data)}\n\n`).join("") + "data: [DONE]\n\n"
+    return new Response(text, { headers: { "content-type": "text/event-stream" } })
+  },
+
   // --- happy paths --------------------------------------------------------
 
   ok_stream: (_req, rec) => {

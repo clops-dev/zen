@@ -71,6 +71,10 @@ export interface TestDb {
     qualityScore?: number
     maxOutputTokens?: number
   }): Promise<string> // returns model row id
+  /** Users whose enforced balance differs from the sum of their ledger. Must be empty. */
+  drift(): Promise<Array<{ user_id: string; balance: number; ledger: number }>>
+  /** Wait until no request of this user is still being billed. */
+  settled(userId: string, debits?: number): Promise<Array<{ amount_dt: number; request_id: string | null }>>
   /** Drop the test database and close the connection */
   cleanup(): Promise<void>
 }
@@ -216,6 +220,35 @@ export async function createTestDb(): Promise<TestDb> {
     return modelRowId
   }
 
+  async function drift() {
+    const rows = await sql`
+      SELECT c.user_id, c.balance_dt AS balance, COALESCE(SUM(t.amount_dt), 0) AS ledger
+      FROM user_credits c
+      LEFT JOIN credit_transactions t ON t.user_id = c.user_id AND t.status = 'completed'
+      GROUP BY c.user_id, c.balance_dt
+      HAVING c.balance_dt <> COALESCE(SUM(t.amount_dt), 0)
+    `
+    return rows.map((row) => ({ user_id: String(row.user_id), balance: Number(row.balance), ledger: Number(row.ledger) }))
+  }
+
+  async function settled(userId: string, debits = 0) {
+    const [table] = await sql`SELECT to_regclass('credit_reservations') IS NOT NULL AS present`
+    const deadline = Date.now() + 2500
+    while (true) {
+      const rows = await sql`
+        SELECT amount_dt, request_id FROM credit_transactions
+        WHERE user_id = ${userId} AND type = 'usage' ORDER BY created_at
+      `
+      const [open] = table?.present
+        ? await sql`SELECT count(*)::int AS n FROM credit_reservations WHERE user_id = ${userId} AND status = 'active'`
+        : [{ n: 0 }]
+      if ((rows.length >= debits && open?.n === 0) || Date.now() > deadline) {
+        return rows.map((row) => ({ amount_dt: Number(row.amount_dt), request_id: row.request_id }))
+      }
+      await Bun.sleep(25)
+    }
+  }
+
   async function cleanup(): Promise<void> {
     await sql.end({ timeout: 3 })
     const root = postgres(dbUrl!, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
@@ -226,5 +259,5 @@ export async function createTestDb(): Promise<TestDb> {
     }
   }
 
-  return { sql, url, seedUser, seedProvider, seedModel, cleanup }
+  return { sql, url, seedUser, seedProvider, seedModel, drift, settled, cleanup }
 }

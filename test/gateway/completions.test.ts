@@ -90,7 +90,7 @@ describe("non-stream completions", () => {
   test("ok_nonstream: returns valid chat completion shape", async () => {
     fake.reset()
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: false,
     }, buildHeaders("ok_nonstream"))
@@ -111,7 +111,7 @@ describe("non-stream completions", () => {
     // We use a non-stream wrapper in the fake: ok_nonstream returns content only.
     // This tests the wrapper shape.
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "get weather" }],
       stream: false,
     }, buildHeaders("ok_nonstream"))
@@ -129,7 +129,7 @@ describe("non-stream completions", () => {
     try {
       const emptyUser = await emptyDb.seedUser({ creditsDt: 1000 })
       const res = await post("/v1/chat/completions", {
-        model: "fake/ok",
+        model: "zen/auto",
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }, {
@@ -141,12 +141,12 @@ describe("non-stream completions", () => {
       setSql(db.sql)
       await emptyDb.cleanup()
     }
-  })
+  }, 30_000) // builds a second database, not a slow request
 
   test("insufficient credits returns 402", async () => {
     const brokeUser = await db.seedUser({ creditsDt: 0 })
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: false,
     }, {
@@ -194,7 +194,7 @@ describe("non-stream completions", () => {
     // Since we only have one provider/model registered, the gateway will
     // exhaust all candidates and return 502.
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: false,
     }, buildHeaders("rate_limited_429"))
@@ -207,7 +207,7 @@ describe("non-stream completions", () => {
 
   test("fallback after 500: retries and exhausts", async () => {
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: false,
     }, buildHeaders("server_error_500"))
@@ -226,7 +226,7 @@ describe("streaming completions", () => {
   test("ok_stream: valid SSE response with finish_reason=stop", async () => {
     fake.reset()
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: true,
     }, buildHeaders("ok_stream"))
@@ -252,7 +252,7 @@ describe("streaming completions", () => {
 
   test("ok_stream: SSE ends with [DONE]", async () => {
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: true,
     }, buildHeaders("ok_stream"))
@@ -264,7 +264,7 @@ describe("streaming completions", () => {
   test("streaming: insufficient credits returns 402 SSE error", async () => {
     const brokeUser = await db.seedUser({ creditsDt: 0 })
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: true,
     }, {
@@ -276,7 +276,7 @@ describe("streaming completions", () => {
 
   test("streaming: fallback after 500 before first token", async () => {
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: true,
     }, buildHeaders("server_error_500"))
@@ -292,7 +292,7 @@ describe("streaming completions", () => {
 
   test("streaming: tool call single — chunks have correct structure", async () => {
     const res = await post("/v1/chat/completions", {
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "get weather in Tokyo" }],
       stream: true,
       tools: [{
@@ -421,7 +421,7 @@ describe("openai SDK client", () => {
     })
 
     const completion = await client.chat.completions.create({
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
     })
 
@@ -448,7 +448,7 @@ describe("openai SDK client", () => {
     })
 
     const stream = await client.chat.completions.create({
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: true,
     })
@@ -484,7 +484,7 @@ describe("openai SDK client", () => {
     })
 
     const stream = await client.chat.completions.create({
-      model: "fake/ok",
+      model: "zen/auto",
       messages: [{ role: "user", content: "get weather" }],
       stream: true,
       tools: [{
@@ -532,7 +532,7 @@ describe("Vercel AI SDK client", () => {
     })
 
     const result = await streamText({
-      model: provider("fake/ok"),
+      model: provider("zen/auto"),
       messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
     })
 
@@ -563,7 +563,7 @@ describe("Vercel AI SDK client", () => {
     })
 
     const result = await generateText({
-      model: provider("fake/ok"),
+      model: provider("zen/auto"),
       messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
     })
 
