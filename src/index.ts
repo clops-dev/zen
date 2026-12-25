@@ -8,6 +8,7 @@ import { setReady } from "./lib/readiness"
 import { bootstrapConfiguredAdmin } from "./lib/admin-bootstrap"
 import { revokeAllUserSessions } from "./lib/session"
 import { invalidateActiveUserCache } from "./lib/active-user"
+import { startReservationRecovery } from "./lib/reservations"
 
 /** Format any thrown value into a useful single-line string. Used by
  * boot-time bootstrap handlers so we never log "[stage] failed:
@@ -276,6 +277,8 @@ for (let attempt = 0; attempt < 5; attempt++) {
 
 if (appServer) {
   installShutdown(appServer)
+  // Bills or releases what a crashed or restarted gateway left open.
+  startReservationRecovery()
 }
 
 

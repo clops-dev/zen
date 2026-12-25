@@ -7,6 +7,9 @@ const PER_REQUEST_OVERHEAD = 2 // leading assistant priming
 const COUNT_OPTIONS_CL100K = { allowedSpecial: "all" as typeof ALL_CL100K }
 const COUNT_OPTIONS_O200K = { allowedSpecial: "all" as typeof ALL_O200K }
 
+/** Upper range of what current vision models charge for one image. */
+const TOKENS_PER_IMAGE = 1500
+
 export type TokenizerType = "o200k" | "cl100k" | "anthropic" | "gemini" | "approx"
 
 export interface TokenCountInput {
@@ -87,6 +90,28 @@ function serializeMessageContent(m: { role: string; content: unknown }): string 
   }
   // tool calls / tool results — best-effort string form
   return `${role}: ${JSON.stringify(m.content)}`
+}
+
+/** Input tokens of a chat request as the client sent it. System messages count
+ * once, and tool calls and images, which `countInputTokens` skips, are
+ * included. Used to choose a model, to reserve credits and to bill when the
+ * upstream reports no usage. */
+export function estimateRequestTokens(messages: ReadonlyArray<any>, tools?: ReadonlyArray<unknown>): number {
+  let images = 0
+  const flat = messages.map((m) => {
+    const parts = Array.isArray(m.content) ? m.content : []
+    images += parts.filter((p: any) => p?.type === "image_url").length
+    const text = typeof m.content === "string"
+      ? m.content
+      : parts.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
+    return { role: m.role, content: m.tool_calls ? text + JSON.stringify(m.tool_calls) : text }
+  })
+  return countInputTokens({ messages: flat, tools }) + images * TOKENS_PER_IMAGE
+}
+
+/** Estimated output tokens of `text`, at least 1 for a non-empty text. */
+export function countOutputTokens(text: string): number {
+  return text ? Math.max(1, countCl100k(text, COUNT_OPTIONS_CL100K as any)) : 0
 }
 
 /** Reserve needed to leave room for the model's response on top of input.

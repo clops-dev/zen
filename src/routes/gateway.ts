@@ -1,4 +1,4 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { sql, withDbResilience } from "../lib/db"
 import { requireApiKey } from "../middleware/api-key"
@@ -6,6 +6,8 @@ import { rateLimit, acquireStreamSlot, releaseStreamSlot, checkTokenRateLimit } 
 import { classifyComplexity, isAgentRequest } from "../lib/complexity"
 import { env } from "../lib/env"
 import {
+  isCustomerModel,
+  outputCeiling,
   pickRoute,
   reportRouteOutcome,
   type RouteTarget,
@@ -17,16 +19,16 @@ import { deriveConversationKey, getAffinityStore } from "../lib/affinity"
 import { callNonStreaming, callStreaming, classifyProviderError, type StreamStartResult } from "../lib/ai-call"
 import { UpstreamTimeoutError } from "../lib/ai-call"
 import { checkQuota, recordUsage } from "../lib/quota"
-import { deductCredits, usdToDt, InsufficientCreditsError, canSeeBalance } from "../lib/credits"
+import { costOf, Reservation } from "../lib/reservations"
 import { hashPrompt, getCached, isResponseCacheEligible, setCached } from "../lib/cache"
-import { calcCost } from "../lib/pricing"
 import {
+  gatewayRateLimitIpRpm,
   gatewayRateLimitRpm,
   gatewayTokenLimitTpmFor,
   maxConcurrentStreamsFor,
   GATEWAY_RATE_LIMIT_WINDOW_MS,
 } from "../lib/rate-limit-config"
-import { countInputTokens } from "../lib/tokens"
+import { countOutputTokens, estimateRequestTokens } from "../lib/tokens"
 import { resolveBilledInputTokens } from "../lib/billing-tokens"
 import { SSE_HEADERS } from "../lib/sse-headers"
 import { log } from "../lib/logger"
@@ -51,6 +53,8 @@ const chatCompletionsSchema = z.object({
   tools: z.array(z.any()).optional(),
   tool_choice: z.any().optional(),
 })
+
+const OUT_OF_CREDITS = "Free trial finished. Add credits to continue"
 
 // P3.10: Configurable fallback attempts per request before failing (default: 4)
 const MAX_FALLBACK_ATTEMPTS = env.MAX_FALLBACK_ATTEMPTS
@@ -307,7 +311,8 @@ gateway.get("/models", requireApiKey(), async (c) => {
     object: "list",
     data: [
       ...aliasEntries,
-      ...rows.map((r: any) => ({
+      // Customers see the aliases they can call, not the models behind them.
+      ...(c.var.apiUser.role === "admin" ? rows : []).map((r: any) => ({
         id: `${r.provider}/${r.model_id}`,
         object: "model",
         owned_by: r.provider,
@@ -317,7 +322,56 @@ gateway.get("/models", requireApiKey(), async (c) => {
   })
 })
 
-gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, undefined, true), async (c) => {
+/** Remember the model of a conversation. The answer is already billed or on its
+ * way, so a failure here is logged and never reaches the customer. */
+async function pinConversation(key: string, target: RouteTarget): Promise<void> {
+  try {
+    await getAffinityStore().set(key, {
+      modelRowId: target.modelRowId,
+      providerId: target.providerId,
+      modelLabel: target.label,
+      pinnedAt: Date.now(),
+    })
+  } catch (err) {
+    console.error("[gateway] conversation pin not saved:", err)
+  }
+}
+
+/** What a request holds until its answer is complete. */
+interface Held {
+  userId: string
+  reservation?: Reservation
+  streamSlotId?: string
+  /** The stream took over: it settles the reservation and frees the slot. */
+  streaming?: boolean
+}
+
+function freeStreamSlot(held: Held): void {
+  const id = held.streamSlotId
+  held.streamSlotId = undefined
+  if (id) releaseStreamSlot(held.userId, id).catch((err) => console.error("[gateway] stream slot release failed:", err))
+}
+
+/** Same body for JSON and SSE clients, as the other gateway refusals. */
+function refuse(c: Context, stream: boolean, status: 402 | 429, error: Record<string, unknown>, headers: Record<string, string> = {}) {
+  if (!stream) return c.json({ error }, status, headers)
+  return new Response(`data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`, { status, headers: { ...SSE_HEADERS, ...headers } })
+}
+
+gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, gatewayRateLimitIpRpm(), true), async (c) => {
+  const held: Held = { userId: c.var.apiUser.id }
+  // One place gives back what was taken, on every path including a throw.
+  try {
+    return await complete(c, held)
+  } finally {
+    if (!held.streaming) {
+      freeStreamSlot(held)
+      await held.reservation?.release()
+    }
+  }
+})
+
+async function complete(c: Context, held: Held): Promise<Response> {
   const user = c.var.apiUser
   const activeUserLookup = await getActiveUserDetailed(user.id)
   if (activeUserLookup.error || !activeUserLookup.user) {
@@ -348,6 +402,16 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
   const { messages, stream, max_tokens, temperature, tools, tool_choice } = parsed.data
   const maxOutputTokens = max_tokens ?? 16384
 
+  if (activeUser.role !== "admin" && !(await isCustomerModel(parsed.data.model))) {
+    return c.json({
+      error: {
+        message: `Model ${JSON.stringify(parsed.data.model)} does not exist. Use zen/auto or another zen/ model.`,
+        type: "invalid_request_error",
+        code: "model_not_found",
+      }
+    }, 404)
+  }
+
   // ---------------------------------------------------------------------------
   // Continuous abuse check: re-evaluate device collisions on use
   const deviceId = c.req.header("x-zen-device-id") ?? undefined
@@ -362,30 +426,15 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
 
   if (!quota.allowed) {
     bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: quota.reason, requestId: reqId }))
-    const statusCode = 402
-      const isFrozen = quota.reason === "credits_frozen"
-      const message = isFrozen
+    const code = quota.reason === "credits_frozen" ? "credits_frozen" : "insufficient_credits"
+    return refuse(c, stream, 402, {
+      message: code === "credits_frozen"
         ? "Account credits are frozen due to security verification. Please contact support."
-        : "Free trial finished. Add credits to continue"
-
-    const errorBody = {
-      error: {
-        message,
-        type: isFrozen ? "credits_frozen" : "insufficient_credits",
-        code: isFrozen ? "credits_frozen" : "insufficient_credits",
-      }
-    }
-
-    if (stream) {
-      const sseBody = `data: ${JSON.stringify(errorBody)}\n\ndata: [DONE]\n\n`
-      return new Response(sseBody, {
-        status: statusCode,
-        headers: SSE_HEADERS,
-      })
-    }
-    return c.json(errorBody, statusCode as any)
+        : OUT_OF_CREDITS,
+      type: code,
+      code,
+    })
   }
-
 
   const isAgent = isAgentRequest(messages as any, tools)
   const complexity = isAgent
@@ -473,19 +522,8 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
   // only small-context models doesn't get picked and then hard-fail at
   // the provider. If a model in the chain does fit, we use it; if none
   // fit, ContextWindowExceededError propagates out and we 413 the client.
-  // `system` mirrors what normalizeMessages will concatenate, so the count
-  // reflects what the provider actually sees.
-  const systemParts: string[] = []
   let requiresVision = false
   for (const m of messages as any[]) {
-    if (m.role === "system") {
-      if (typeof m.content === "string") {
-        if (m.content) systemParts.push(m.content)
-      } else if (Array.isArray(m.content)) {
-        const text = m.content.map((p: any) => p?.type === "text" ? String(p.text ?? "") : "").join("")
-        if (text) systemParts.push(text)
-      }
-    }
     if (m.role === "user" && Array.isArray(m.content)) {
       if (m.content.some((p: any) => p?.type === "image_url")) {
         requiresVision = true
@@ -494,11 +532,7 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
   }
   const requiresTools = Array.isArray(tools) && tools.length > 0
   const requirements = {
-    requiredTokens: countInputTokens({
-      system: systemParts.length ? systemParts.join("\n\n") : undefined,
-      messages: messages as any,
-      tools,
-    }),
+    requiredTokens: estimateRequestTokens(messages, tools),
     requiresTools,
     requiresVision
   }
@@ -541,6 +575,40 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
     }
   }
 
+  const reservation = new Reservation(user.id, reqId)
+  held.reservation = reservation
+
+  /** Hold the cost of the next call. Returns the output it may produce, or
+   * null when this target must be skipped. */
+  let refusal: "insufficient" | "busy" | null = null
+  const reserve = async (target: RouteTarget): Promise<{ maxOutputTokens: number; lowered: boolean } | null> => {
+    const wanted = Math.min(maxOutputTokens, outputCeiling(target))
+    const hold = await reservation.hold(target, requirements.requiredTokens, wanted)
+    refusal = hold.ok ? null : hold.reason
+    return hold.ok ? { maxOutputTokens: hold.maxOutputTokens, lowered: hold.maxOutputTokens < wanted } : null
+  }
+  const refuseHold = (reason: "insufficient" | "busy") => {
+    const busy = reason === "busy"
+    bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: busy ? "credits_reserved" : "insufficient_credits", requestId: reqId }))
+    if (!busy) return refuse(c, stream, 402, { message: OUT_OF_CREDITS, type: "insufficient_credits", code: "insufficient_credits" })
+    return refuse(c, stream, 429, {
+      message: "Your other requests are still running and hold the rest of your credits. Retry in a few seconds.",
+      type: "rate_limit_exceeded",
+      code: "credits_reserved",
+      retry_after: 2,
+    }, { "Retry-After": "2" })
+  }
+
+  /** Real usage when the upstream reported it, an estimate otherwise. */
+  const usageOf = (reported: { inputTokens: number; outputTokens: number }, output: string) => {
+    const outputTokens = reported.outputTokens > 0 ? reported.outputTokens : countOutputTokens(output)
+    return {
+      inputTokens: resolveBilledInputTokens(reported.inputTokens, requirements.requiredTokens),
+      outputTokens,
+      estimated: !(reported.inputTokens > 0) || reported.outputTokens !== outputTokens,
+    }
+  }
+
   // ---- non-streaming: try each candidate in full, fall back on any failure ----
   if (!stream) {
     try {
@@ -564,41 +632,26 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
         tried.add(target.modelRowId)
         const gatewayOverheadMs = Math.round(performance.now() - reqStart)
 
+        const allowed = await reserve(target)
+        if (allowed === null) {
+          // After a failure, a cheaper candidate may still be affordable.
+          if (!lastErr) break
+          continue
+        }
+
         try {
-          const result = await callNonStreaming(target, messages as any, maxOutputTokens, temperature, tools, tool_choice, remainingMs)
+          const result = await callNonStreaming(target, messages as any, allowed.maxOutputTokens, temperature, tools, tool_choice, remainingMs)
           const latencyMs = Date.now() - started
-          const billedInputTokens = resolveBilledInputTokens(result.inputTokens, requirements.requiredTokens)
-          const cost = calcCost({
-            inputPricePer1M: target.inputPricePer1M,
-            outputPricePer1M: target.outputPricePer1M,
-            inputTokens: billedInputTokens,
-            outputTokens: result.outputTokens,
-            inputCacheReadPricePer1M: target.inputCacheReadPricePer1M,
-            inputCacheWritePricePer1M: target.inputCacheWritePricePer1M,
-            requestPriceFlat: target.requestPriceFlat,
-            cachedTokens: (result as any).cachedTokens ?? 0,
-          })
+          const usage = usageOf(result, result.content + (result.toolCalls ?? []).map((call) => call.function.name + call.function.arguments).join(""))
+          const cost = costOf(target, usage)
 
           bg(reportRouteOutcome(target.providerId, true, target.modelRowId))
-          bg((async () => {
-            const aiRequestId = await recordRequest({
-              userId: user.id, ip, modelLabel: target.label, promptHash: cacheKey,
-              inputTokens: billedInputTokens, outputTokens: result.outputTokens, costUsd: cost,
-              latencyMs, status: "success", requestId: reqId,
-            })
-            if (cost > 0) {
-              try {
-                await deductCredits(user.id, usdToDt(cost), aiRequestId ?? undefined)
-              } catch (err) {
-                if (err instanceof InsufficientCreditsError) {
-                  console.warn(`[gateway] credit deduction failed (insufficient): userId=${user.id} required=${err.required}dt balance=${err.balance}dt`)
-                } else {
-                  console.error("[gateway] credit deduction error:", err)
-                }
-              }
-            }
-          })())
-          if (cacheEligible && result.content.length > 0 && result.toolCalls?.length === 0) {
+          // Billed before the answer leaves.
+          await reservation.settle({
+            ...usage, modelLabel: target.label, costUsd: cost, status: "success", latencyMs, promptHash: cacheKey, ip,
+          })
+          // An answer shortened by a low balance must not be served again later.
+          if (cacheEligible && !allowed.lowered && result.content.length > 0 && result.toolCalls?.length === 0) {
             bg(setCached(cacheKey, target.label, result.content, result.inputTokens, result.outputTokens))
           }
 
@@ -620,14 +673,7 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
             stream: false,
           })
 
-          if (convKey) {
-            await affinityStore.set(convKey, {
-              modelRowId: target.modelRowId,
-              providerId: target.providerId,
-              modelLabel: target.label,
-              pinnedAt: Date.now(),
-            })
-          }
+          if (convKey) await pinConversation(convKey, target)
           if (activeAffinity && activeAffinity.modelRowId !== target.modelRowId) {
             console.warn(`[affinity] conversation ${convKey} switched from model ${activeAffinity.modelLabel} (${activeAffinity.modelRowId}) to ${target.label} (${target.modelRowId})`)
             c.header("x-zen-model-switched", "true")
@@ -677,6 +723,7 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
           }
         }
       }
+      if (refusal && !lastErr) return refuseHold(refusal)
     } catch (err) {
       if (err instanceof ContextWindowExceededError) {
         bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `context_window_exceeded: required=${err.requiredTokens}, largest=${err.largestAvailable}`, requestId: reqId }))
@@ -805,7 +852,6 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
   }
 
   // ---- streaming: peek each candidate for real output before committing to the client ----
-  let streamSlotId: string | undefined
   if (stream) {
     const streamLimit = maxConcurrentStreamsFor(activeUser)
     const slot = await acquireStreamSlot(user.id, streamLimit)
@@ -829,7 +875,7 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
         },
       })
     }
-    streamSlotId = slot.slotId
+    held.streamSlotId = slot.slotId
   }
 
   let committedTarget: RouteTarget | null = null
@@ -858,8 +904,15 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
       tried.add(target.modelRowId)
       const gatewayOverheadMs = Math.round(performance.now() - reqStart)
 
-      const { response, started: streamStarted, done } = callStreaming(
-        target, messages as any, maxOutputTokens, temperature, target.label, tools, tool_choice, remainingMs,
+      const allowed = await reserve(target)
+      if (allowed === null) {
+        // After a failure, a cheaper candidate may still be affordable.
+        if (!lastErr) break
+        continue
+      }
+
+      const { response, started: streamStarted, done, progress } = callStreaming(
+        target, messages as any, allowed.maxOutputTokens, temperature, target.label, tools, tool_choice, remainingMs,
       )
       let startResult: StreamStartResult
       try {
@@ -898,60 +951,27 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
       // Committed — this target actually produced output, stream its response to the client.
       committedTarget = target
       committedStream = response.body!
+      held.streaming = true
+      done.then(() => freeStreamSlot(held), () => freeStreamSlot(held))
+      const delivered = () => {
+        const sent = progress()
+        const usage = usageOf(sent, sent.output)
+        return { ...usage, costUsd: costOf(target, usage) }
+      }
+      reservation.track(delivered)
       const ttftMs = Date.now() - started
       console.log(`[gateway] stream ${target.label} attempt=${attempt + 1}/${MAX_FALLBACK_ATTEMPTS} stream=committed firstTokenReceived=true elapsedMs=${ttftMs}`)
-
-      if (convKey) {
-        await affinityStore.set(convKey, {
-          modelRowId: target.modelRowId,
-          providerId: target.providerId,
-          modelLabel: target.label,
-          pinnedAt: Date.now(),
-        })
-      }
-      if (activeAffinity && activeAffinity.modelRowId !== target.modelRowId) {
-        isSwitchedStream = true
-        console.warn(`[affinity] conversation ${convKey} switched from model ${activeAffinity.modelLabel} (${activeAffinity.modelRowId}) to ${target.label} (${target.modelRowId})`)
-      }
-      const reqModel = parsed.data.model
-      if (reqModel && !reqModel.startsWith("zen/") && target.label !== reqModel && `${target.providerName}/${target.modelId}` !== reqModel && target.modelId !== reqModel) {
-        isSubstitutedStream = true
-      }
 
       bg((async () => {
         try {
           const result = await done
           const latencyMs = Date.now() - started
-          const billedInputTokens = resolveBilledInputTokens(result.inputTokens, requirements.requiredTokens)
-          const cost = calcCost({
-            inputPricePer1M: target.inputPricePer1M,
-            outputPricePer1M: target.outputPricePer1M,
-            inputTokens: billedInputTokens,
-            outputTokens: result.outputTokens,
-            inputCacheReadPricePer1M: target.inputCacheReadPricePer1M,
-            inputCacheWritePricePer1M: target.inputCacheWritePricePer1M,
-            requestPriceFlat: target.requestPriceFlat,
-            cachedTokens: (result as any).cachedTokens ?? 0,
+          const { costUsd: cost, ...usage } = delivered()
+          await reservation.settle({
+            ...usage, modelLabel: target.label, costUsd: cost, status: "success", latencyMs, promptHash: cacheKey, ip,
           })
           await reportRouteOutcome(target.providerId, true, target.modelRowId)
-          const aiRequestId = await recordRequest({
-            userId: user.id, ip, modelLabel: target.label, promptHash: cacheKey,
-            inputTokens: billedInputTokens, outputTokens: result.outputTokens, costUsd: cost,
-            latencyMs, status: "success", requestId: reqId,
-          })
-          if (cost > 0) {
-            try {
-              await deductCredits(user.id, usdToDt(cost), aiRequestId ?? undefined)
-              await recordUsage(user.id, billedInputTokens, result.outputTokens, cost)
-            } catch (err) {
-              if (err instanceof InsufficientCreditsError) {
-                console.warn(`[gateway] stream credit deduction failed (insufficient): userId=${user.id} required=${err.required}dt balance=${err.balance}dt`)
-              } else {
-                console.error("[gateway] stream credit deduction error:", err)
-              }
-            }
-          }
-          if (cacheEligible && result.content.length > 0) {
+          if (cacheEligible && !allowed.lowered && result.content.length > 0) {
             await setCached(cacheKey, target.label, result.content, result.inputTokens, result.outputTokens)
           }
           logStructuredRequest({
@@ -991,18 +1011,15 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
             ` stage=mid_stream`,
             err,
           )
+          // The client received output, so it is billed, whatever ended the stream.
+          const { costUsd: cost, ...usage } = delivered()
+          await reservation.settle({
+            ...usage, modelLabel: target.label, costUsd: cost, status: "failure", latencyMs: Date.now() - started, promptHash: cacheKey, ip,
+            rejectReason: isClientCancel ? "client_cancelled" : ("mid_stream_failure: " + failureReason(err)),
+          })
           if (!isClientCancel) {
             await reportRouteOutcome(target.providerId, { success: false, error: err }, target.modelRowId)
           }
-          await recordRequest({
-            userId: user.id,
-            ip,
-            modelLabel: target.label,
-            promptHash: cacheKey,
-            status: "failure",
-            rejectReason: isClientCancel ? "client_cancelled" : ("mid_stream_failure: " + failureReason(err)),
-            requestId: reqId,
-          })
           logStructuredRequest({
             requestId: reqId,
             userId: user.id,
@@ -1014,8 +1031,8 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
             ttftMs,
             totalLatencyMs: Date.now() - started,
             overheadMs: gatewayOverheadMs,
-            tokens: { input: 0, output: 0, cached: 0 },
-            costUsd: 0,
+            tokens: { input: usage.inputTokens, output: usage.outputTokens, cached: 0 },
+            costUsd: cost,
             cancelled: isClientCancel,
             failoverChain,
             status: "failure",
@@ -1025,8 +1042,19 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
         }
       })())
 
+      if (convKey) await pinConversation(convKey, target)
+      if (activeAffinity && activeAffinity.modelRowId !== target.modelRowId) {
+        isSwitchedStream = true
+        console.warn(`[affinity] conversation ${convKey} switched from model ${activeAffinity.modelLabel} (${activeAffinity.modelRowId}) to ${target.label} (${target.modelRowId})`)
+      }
+      const reqModel = parsed.data.model
+      if (reqModel && !reqModel.startsWith("zen/") && target.label !== reqModel && `${target.providerName}/${target.modelId}` !== reqModel && target.modelId !== reqModel) {
+        isSubstitutedStream = true
+      }
+
       break
     }
+    if (refusal && !lastErr && !committedStream) return refuseHold(refusal)
   } catch (err) {
     if (err instanceof ContextWindowExceededError) {
       bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `context_window_exceeded: required=${err.requiredTokens}, largest=${err.largestAvailable}`, requestId: reqId }))
@@ -1071,41 +1099,6 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
   }
 
   if (committedStream && committedTarget) {
-    if (streamSlotId) {
-      const slotIdToRelease = streamSlotId
-      let released = false
-      const releaseOnce = () => {
-        if (!released) {
-          released = true
-          releaseStreamSlot(user.id, slotIdToRelease).catch(() => {})
-        }
-      }
-      const originalStream = committedStream
-      committedStream = new ReadableStream({
-        async start(controller) {
-          const reader = originalStream.getReader()
-          try {
-            while (true) {
-              const { done, value } = await reader.read()
-              if (done) {
-                releaseOnce()
-                controller.close()
-                break
-              }
-              controller.enqueue(value)
-            }
-          } catch (err) {
-            releaseOnce()
-            controller.error(err)
-          }
-        },
-        cancel(reason) {
-          releaseOnce()
-          return originalStream.cancel(reason)
-        },
-      })
-    }
-
     const headers: Record<string, string> = {
       ...SSE_HEADERS,
       "x-zen-model": committedTarget.label,
@@ -1119,10 +1112,6 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
       status: 200,
       headers,
     })
-  }
-
-  if (streamSlotId && !committedStream) {
-    releaseStreamSlot(user.id, streamSlotId).catch(() => {})
   }
 
   const streamElapsed = Date.now() - started
@@ -1197,7 +1186,7 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
     status: 200,
     headers: SSE_HEADERS,
   })
-})
+}
 
 gateway.get("/embedding-models", requireApiKey(), async (c) => {
   return c.json({
@@ -1216,7 +1205,7 @@ gateway.get("/embedding-models", requireApiKey(), async (c) => {
   })
 })
 
-gateway.post("/embeddings", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS), async (c) => {
+gateway.post("/embeddings", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, gatewayRateLimitIpRpm()), async (c) => {
   const body = await c.req.json().catch(() => null)
   
   if (!body || !body.input) {
