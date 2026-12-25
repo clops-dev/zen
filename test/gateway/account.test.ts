@@ -147,6 +147,20 @@ describe("account pages", () => {
     expect(done.headers.get("location")).toBe("/device?user_code=ABCD")
   })
 
+  test("G-21: a new API key is shown once and never in an address", async () => {
+    const user = await db.seedUser({ password: "correct horse battery" })
+    const cookie = cookieOf(await form("/login", { email: user.email, password: "correct horse battery" }))
+    const res = await form("/dashboard/api-keys", { label: "laptop" }, { cookie })
+    expect(res.status).toBe(200)
+    expect(res.headers.get("location")).toBeNull()
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    const key = (await res.text()).match(/zen_[A-Za-z0-9_-]{20,}/)![0]
+    expect((await fetch(server.url + "/v1/models", { headers: { Authorization: `Bearer ${key}` } })).status).toBe(200)
+    const again = await (await fetch(server.url + "/dashboard?new_key=zen_planted", { headers: { cookie } })).text()
+    expect(again).not.toContain(key)
+    expect(again).not.toContain("zen_planted")
+  })
+
   test("login never redirects to another site", async () => {
     const user = await db.seedUser({ password: "correct horse battery" })
     for (const redirect of ["//evil.example", "/\\evil.example", "https://evil.example", "/\t/evil.example"]) {

@@ -1,4 +1,4 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { setCookie, getCookie } from "hono/cookie"
 import { randomBytes } from "node:crypto"
 import { sql } from "../lib/db"
@@ -15,71 +15,30 @@ export const web = new Hono()
 web.use("/dashboard/*", csrfProtection())
 
 // ---------------------------------------------------------------------------
-// Dashboard — a logged-in user's own tier, usage, and API keys
+// Dashboard — a logged-in user's API keys, administrators included
 // ---------------------------------------------------------------------------
 
-web.get("/dashboard", requireSession(), async (c) => {
+/** `created` is a new key. It is only ever in the answer that created it, never
+ * in an address, where history and proxy logs would keep it. */
+async function dashboard(c: Context, created?: string) {
   const session = c.var.session
-  let err: string | null = null
-  let user: any = null
-  let keys: any[] = []
-
-  try {
-    const rows = await sql`
-      SELECT u.email, s.tier, s.status, s.token_budget_monthly,
-        COALESCE((SELECT total_input_tokens + total_output_tokens FROM monthly_usage
-          WHERE user_id = u.id AND month = date_trunc('month', now())::date), 0) AS used_this_month
-      FROM users u LEFT JOIN subscriptions s ON s.user_id = u.id
-      WHERE u.id = ${session.userId}
-    `
-    user = rows[0]
-    keys = await sql`
-      SELECT id, key_prefix, label, created_at, last_used_at, revoked
-      FROM api_keys WHERE user_id = ${session.userId} ORDER BY created_at DESC
-    `
-  } catch (e) {
-    err = e instanceof Error ? e.message : String(e)
-  }
-
-  const used = Number(user?.used_this_month ?? 0)
-  const budget = Number(user?.token_budget_monthly ?? 1)
-  const pct = Math.min(100, (used / budget) * 100).toFixed(1)
-
-  const justCreatedKey = c.req.query("new_key")
+  const [user] = await sql`SELECT email FROM users WHERE id = ${session.userId}`
+  const keys = await sql`
+    SELECT id, key_prefix, label, created_at, last_used_at, revoked
+    FROM api_keys WHERE user_id = ${session.userId} ORDER BY created_at DESC
+  `
 
   const body = `
-  <h1>Account</h1>
-  <p class="lead">Your tier, this month's usage, and API keys for the CLI.</p>
+  <main>
+  <h1>API keys</h1>
+  <p class="lead">Signed in as ${escape(user?.email ?? "")}. A key gives access to your credits: never share it.</p>
 
-  <div class="stat-grid">
-    <div class="stat-card">
-      <div class="label">Email</div>
-      <div class="val" style="font-size:14px">${escape(user?.email ?? "—")}</div>
-    </div>
-    <div class="stat-card">
-      <div class="label">Tier</div>
-      <div class="val"><span class="tier ${escape(user?.tier ?? "free")}">${escape(user?.tier ?? "free")}</span></div>
-    </div>
-    <div class="stat-card">
-      <div class="label">This month</div>
-      <div class="val">${used.toLocaleString()}</div>
-      <div class="sub">of ${budget.toLocaleString()} tokens · ${pct}%</div>
-    </div>
-    <div class="stat-card">
-      <div class="label">Active keys</div>
-      <div class="val">${keys.filter(k => !k.revoked).length}</div>
-      <div class="sub">${keys.length} total</div>
-    </div>
-  </div>
-
-  ${justCreatedKey ? `
+  ${created ? `
   <div class="success-box">
-    New API key created — copy it now, it won't be shown again:<br>
-    <code class="mono-block">${escape(justCreatedKey)}</code>
+    New API key. Copy it now, it is not shown again:<br>
+    <code class="mono-block">${escape(created)}</code>
   </div>` : ""}
 
-  <h2>API keys</h2>
-  <p class="muted" style="font-size:13px">Used by the CLI — see the CLI setup instructions in the README. Session login (this dashboard) and API keys (the CLI) are separate; revoking a key doesn't log you out here.</p>
   <table>
     <thead><tr><th>key</th><th>label</th><th>created</th><th>last used</th><th>status</th><th></th></tr></thead>
     <tbody>
@@ -89,19 +48,23 @@ web.get("/dashboard", requireSession(), async (c) => {
       <td>${new Date(k.created_at).toLocaleString()}</td>
       <td>${k.last_used_at ? new Date(k.last_used_at).toLocaleString() : `<span class="muted">never</span>`}</td>
       <td><span class="badge ${k.revoked ? "rejected" : "good"}">${k.revoked ? "revoked" : "active"}</span></td>
-      <td style="text-align:right">${!k.revoked ? `<form method="POST" action="/dashboard/api-keys/${escape(k.id)}/revoke" onsubmit="return confirm('Revoke this key? Anything using it will stop working immediately.')"><button type="submit" class="danger">Revoke</button></form>` : ""}</td>
-    </tr>`).join("") : `<tr><td colspan="6" class="muted" style="text-align:center;padding:32px">No API keys yet — create one below</td></tr>`}
+      <td style="text-align:right">${!k.revoked ? `<form method="POST" action="/dashboard/api-keys/${escape(k.id)}/revoke"><button type="submit" class="danger">Revoke</button></form>` : ""}</td>
+    </tr>`).join("") : `<tr><td colspan="6" class="muted" style="text-align:center;padding:32px">No API keys yet</td></tr>`}
     </tbody>
   </table>
 
   <h2>Create a key</h2>
   <form method="POST" action="/dashboard/api-keys" class="form-row">
-    <input name="label" placeholder="label (e.g. 'zen code cli - laptop')" style="flex:1;min-width:240px">
+    <input name="label" placeholder="label (e.g. 'laptop')" style="flex:1;min-width:240px">
     <button type="submit" class="primary">Create API key</button>
-  </form>`
+  </form>
+  </main>`
 
-  return c.html(layoutHtml("dashboard", "dashboard", body, { role: session.role, error: err }))
-})
+  c.header("Cache-Control", "no-store")
+  return c.html(layoutHtml("API keys", "dashboard", body, { role: session.role }))
+}
+
+web.get("/dashboard", requireSession(), (c) => dashboard(c))
 
 web.post("/dashboard/api-keys", requireSession(), async (c) => {
   const session = c.var.session
@@ -110,7 +73,7 @@ web.post("/dashboard/api-keys", requireSession(), async (c) => {
 
   const { raw, hash, prefix } = generateApiKey()
   await sql`INSERT INTO api_keys (user_id, key_hash, key_prefix, label) VALUES (${session.userId}, ${hash}, ${prefix}, ${label})`
-  return c.redirect(`/dashboard?new_key=${encodeURIComponent(raw)}`, 303)
+  return dashboard(c, raw)
 })
 
 web.post("/dashboard/api-keys/:id/revoke", requireSession(), async (c) => {
