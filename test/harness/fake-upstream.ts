@@ -2,8 +2,9 @@
  * test/harness/fake-upstream.ts
  *
  * A lightweight OpenAI-compatible fake upstream server driven by named
- * scenarios. Tests select a scenario via the `x-scenario` request header
- * OR by using the scenario name as the model id.
+ * scenarios. Tests select a scenario by seeding a model whose id is the
+ * scenario name, or for the whole server with `fake.use(name)`. The gateway
+ * never forwards client headers, so a request header cannot select it.
  *
  * The server records every request it receives (headers, body, timing,
  * whether the client aborted) so tests can assert on what was sent.
@@ -52,6 +53,8 @@ export interface FakeUpstream {
   requests: RecordedRequest[]
   /** Convenience: the most-recently received request */
   lastRequest(): RecordedRequest | undefined
+  /** Scenario for every model whose id is not itself a scenario name */
+  use(scenario: string): void
   /** Clear the recorded requests list */
   reset(): void
   /** Stop the server */
@@ -402,15 +405,13 @@ const scenarios: Record<string, ScenarioHandler> = {
 export async function startFakeUpstream(port = 0): Promise<FakeUpstream> {
   const requests: RecordedRequest[] = []
 
-  function resolveScenario(req: Request, body: any): string {
-    // Header wins; fall back to the model field in the body
-    const header = req.headers.get("x-scenario")
-    if (header && header in scenarios) return header
+  let current: string | undefined
+
+  function resolveScenario(body: any): string {
     const model: string = body?.model ?? ""
     if (model in scenarios) return model
-    // Accept "slow_first_token" prefix (e.g. "slow_first_token_500")
-    if (model.startsWith("slow_first_token")) return "slow_first_token_2000"
-    return "ok_stream"
+    if (current) return current
+    return body?.stream ? "ok_stream" : "ok_nonstream"
   }
 
   const server = Bun.serve({
@@ -441,7 +442,7 @@ export async function startFakeUpstream(port = 0): Promise<FakeUpstream> {
       }
       requests.push(rec)
 
-      const scenarioName = resolveScenario(req, body)
+      const scenarioName = resolveScenario(body)
       const handler = scenarios[scenarioName] ?? scenarios.ok_stream!
 
       try {
@@ -458,7 +459,11 @@ export async function startFakeUpstream(port = 0): Promise<FakeUpstream> {
     url,
     requests,
     lastRequest: () => requests[requests.length - 1],
-    reset() { requests.splice(0) },
+    use(scenario) {
+      if (!(scenario in scenarios)) throw new Error(`unknown scenario: ${scenario}`)
+      current = scenario
+    },
+    reset() { requests.splice(0); current = undefined },
     async stop() { await server.stop() },
   }
 }

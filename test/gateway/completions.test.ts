@@ -59,13 +59,13 @@ describe.skipIf(!hasTestDb)("P1.2 — /v1/chat/completions integration tests", (
   })
 
 // ---------------------------------------------------------------------------
-// Helper: pick a scenario by setting the x-scenario header
+// Helper: select the fake upstream's scenario and build the client headers
 // ---------------------------------------------------------------------------
 function buildHeaders(scenario: string, extra: Record<string, string> = {}) {
+  fake.use(scenario)
   return {
     ...bearerHeader(user.rawApiKey),
     "Content-Type": "application/json",
-    "x-scenario": scenario,
     ...extra,
   }
 }
@@ -125,6 +125,7 @@ describe("non-stream completions", () => {
   test("no-provider 503 when no providers configured", async () => {
     // Create a second DB with a seeded user but NO providers/models
     const emptyDb = await createTestDb()
+    setSql(emptyDb.sql)
     try {
       const emptyUser = await emptyDb.seedUser({ creditsDt: 1000 })
       const res = await post("/v1/chat/completions", {
@@ -135,13 +136,9 @@ describe("non-stream completions", () => {
         ...bearerHeader(emptyUser.rawApiKey),
         "Content-Type": "application/json",
       })
-      // The route uses the shared DB pool, not the test schema directly.
-      // Since the global sql pool still points at the test DB, this should
-      // 503 because no tier_routes exist.
-      // NOTE: This test depends on how the global db pool is configured.
-      // In CI with a real Postgres, the gateway uses TEST_DATABASE_URL.
-      expect([503, 402]).toContain(res.status)
+      expect(res.status).toBe(503)
     } finally {
+      setSql(db.sql)
       await emptyDb.cleanup()
     }
   })
@@ -420,7 +417,7 @@ describe("openai SDK client", () => {
     const client = new OpenAI({
       baseURL: server.url + "/v1",
       apiKey: user.rawApiKey,
-      defaultHeaders: { "x-scenario": "ok_nonstream" },
+      defaultHeaders: buildHeaders("ok_nonstream"),
     })
 
     const completion = await client.chat.completions.create({
@@ -447,7 +444,7 @@ describe("openai SDK client", () => {
     const client = new OpenAI({
       baseURL: server.url + "/v1",
       apiKey: user.rawApiKey,
-      defaultHeaders: { "x-scenario": "ok_stream" },
+      defaultHeaders: buildHeaders("ok_stream"),
     })
 
     const stream = await client.chat.completions.create({
@@ -483,7 +480,7 @@ describe("openai SDK client", () => {
     const client = new OpenAI({
       baseURL: server.url + "/v1",
       apiKey: user.rawApiKey,
-      defaultHeaders: { "x-scenario": "tool_call_single" },
+      defaultHeaders: buildHeaders("tool_call_single"),
     })
 
     const stream = await client.chat.completions.create({
@@ -531,7 +528,7 @@ describe("Vercel AI SDK client", () => {
     const provider = createOpenAICompatible({
       baseURL: server.url + "/v1",
       name: "fake",
-      headers: { Authorization: `Bearer ${user.rawApiKey}`, "x-scenario": "ok_stream" },
+      headers: buildHeaders("ok_stream"),
     })
 
     const result = await streamText({
@@ -562,7 +559,7 @@ describe("Vercel AI SDK client", () => {
     const provider = createOpenAICompatible({
       baseURL: server.url + "/v1",
       name: "fake",
-      headers: { Authorization: `Bearer ${user.rawApiKey}`, "x-scenario": "ok_stream" },
+      headers: buildHeaders("ok_nonstream"),
     })
 
     const result = await generateText({

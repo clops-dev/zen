@@ -59,24 +59,28 @@ describe.skipIf(!hasTestDb)("P1.3 — auth, credits, rate-limit integration test
 // ---------------------------------------------------------------------------
 
 describe("signup", () => {
-  test("valid signup returns 200 with user_id", async () => {
-    const res = await post("/v1/auth/signup", {
-      email: `signup-test-${Date.now()}@example.com`,
-      password: "Password123!",
-    })
+  test("valid signup returns 200 and creates the account without leaking its id", async () => {
+    const email = `signup-test-${Date.now()}@example.com`
+    const res = await post("/v1/auth/signup", { email, password: "Password123!" })
     expect(res.status).toBe(200)
     const body = await res.json() as any
-    expect(body.user_id).toBeDefined()
+    expect(body.user_id).toBeUndefined()
     expect(body.message).toContain("created")
+    expect(await db.sql`SELECT id FROM users WHERE email = ${email}`).toHaveLength(1)
   })
 
-  test("duplicate email returns 409", async () => {
+  // Signup is deliberately non-enumerable since the anti-abuse phase: a
+  // duplicate gets the same answer as a new account, but creates nothing.
+  test("duplicate email gets the same answer as a new one and creates nothing", async () => {
     const email = `dup-${Date.now()}@example.com`
-    await post("/v1/auth/signup", { email, password: "Password123!" })
-    const res = await post("/v1/auth/signup", { email, password: "Password123!" })
-    expect(res.status).toBe(409)
-    const body = await res.json() as any
-    expect(body.error).toContain("already registered")
+    const first = await post("/v1/auth/signup", { email, password: "Password123!" })
+    const res = await post("/v1/auth/signup", { email, password: "Different456!" })
+    expect(res.status).toBe(first.status)
+    expect(((await res.json()) as any).message).toBe(((await first.json()) as any).message)
+    expect(res.headers.get("set-cookie")).toBeNull()
+    expect(await db.sql`SELECT id FROM users WHERE email = ${email}`).toHaveLength(1)
+    // The second password must not have replaced the first one.
+    expect((await post("/v1/auth/login", { email, password: "Different456!" })).status).toBe(401)
   })
 
   test("case-sensitive email creates separate accounts", async () => {
@@ -214,8 +218,12 @@ describe("API key management", () => {
   })
 
   test("list API keys requires session", async () => {
-    const res = await fetch(server.url + "/v1/auth/api-keys")
+    const res = await fetch(server.url + "/v1/auth/api-keys", { headers: { Accept: "application/json" } })
     expect(res.status).toBe(401)
+    // A browser is sent to the login page instead, never to the data.
+    const page = await fetch(server.url + "/v1/auth/api-keys", { redirect: "manual" })
+    expect(page.status).toBe(303)
+    expect(page.headers.get("location")).toBe("/login")
   })
 })
 
@@ -231,7 +239,6 @@ describe("rate limit", () => {
       headers: {
         ...bearerHeader(u.rawApiKey),
         "Content-Type": "application/json",
-        "x-scenario": "ok_nonstream",
       },
       body: JSON.stringify({
         model: "fake/ok",
@@ -263,7 +270,6 @@ describe("rate limit", () => {
         headers: {
           ...bearerHeader(rlUser.rawApiKey),
           "Content-Type": "application/json",
-          "x-scenario": "ok_nonstream",
         },
         body: JSON.stringify({
           model: "fake/ok",
@@ -328,7 +334,6 @@ describe("credits and quota", () => {
       headers: {
         ...bearerHeader(u.rawApiKey),
         "Content-Type": "application/json",
-        "x-scenario": "ok_nonstream",
       },
       body: JSON.stringify({
         model: "fake/ok",
@@ -353,7 +358,6 @@ describe("credits and quota", () => {
         headers: {
           ...bearerHeader(u.rawApiKey),
           "Content-Type": "application/json",
-          "x-scenario": "ok_nonstream",
         },
         body: JSON.stringify({
           model: "fake/ok",

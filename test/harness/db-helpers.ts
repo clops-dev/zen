@@ -9,22 +9,22 @@
  *   // use db.seedUser(), db.seedApiKey(), db.seedProvider(), etc.
  *   afterAll(() => db.cleanup())
  *
- * The helpers use the TEST_DATABASE_URL env var (defaults to DATABASE_URL).
- * Tests run in their own schema named "test_<random>" and cleaned up after.
- * That avoids conflicts when tests run in parallel.
+ * The helpers use the TEST_DATABASE_URL env var. Its role must be allowed to
+ * CREATE DATABASE: every suite runs in its own database named "test_<random>",
+ * dropped afterwards. A schema per suite is not enough, because extensions and
+ * the information_schema checks in some migrations are database-wide.
  *
  * IMPORTANT: do NOT use the default sql pool from src/lib/db.ts here — that
  * pool uses the production DATABASE_URL. Instead we create a fresh connection
- * so tests can point at a separate schema.
+ * so tests can point at a separate database.
  */
 
 import postgres from "postgres"
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { generateApiKey, hashApiKey } from "../../src/lib/apikeys"
+import { generateApiKey } from "../../src/lib/apikeys"
 import { hashPassword } from "../../src/lib/password"
-import { addCredits } from "../../src/lib/credits"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const migrationsDir = path.resolve(here, "..", "..", "migrations")
@@ -43,8 +43,8 @@ export interface SeedProvider {
 export interface TestDb {
   /** Raw postgres.js connection — use for assertions / setup */
   sql: ReturnType<typeof postgres>
-  /** The schema name used by this test run */
-  schema: string
+  /** Connection string of this suite's private database (e.g. for a spawned gateway) */
+  url: string
   /** Seed a test user with credits and an API key. Returns the raw key. */
   seedUser(opts?: {
     email?: string
@@ -68,8 +68,10 @@ export interface TestDb {
     supportsTools?: boolean
     inputPricePer1M?: number
     outputPricePer1M?: number
+    qualityScore?: number
+    maxOutputTokens?: number
   }): Promise<string> // returns model row id
-  /** Drop the test schema and close the connection */
+  /** Drop the test database and close the connection */
   cleanup(): Promise<void>
 }
 
@@ -79,41 +81,41 @@ export async function createTestDb(): Promise<TestDb> {
     throw new Error("TEST_DATABASE_URL must be set to run database integration tests.")
   }
 
-  const schema = `test_${Math.random().toString(36).slice(2, 10)}`
+  const name = `test_${Math.random().toString(36).slice(2, 10)}`
+  const root = postgres(dbUrl, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
+  try {
+    await root.unsafe(`CREATE DATABASE "${name}" TEMPLATE template0`)
+  } finally {
+    await root.end({ timeout: 5 })
+  }
+  const target = new URL(dbUrl)
+  target.pathname = `/${name}`
+  const url = target.toString()
 
   // 1. Run all migrations using a dedicated max: 1 connection so raw BEGIN/COMMIT is safe
-  const migrationSql = postgres(dbUrl, {
-    max: 1,
-    connect_timeout: 10,
-    prepare: false,
-    onnotice: () => {},
-    connection: { search_path: `${schema},public` },
-  })
-
+  const migrationSql = postgres(url, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
   try {
-    await migrationSql.unsafe(`CREATE SCHEMA IF NOT EXISTS "${schema}"`)
-    await migrationSql.unsafe(`SET search_path TO "${schema}", public`)
-
+    await migrationSql`CREATE TABLE schema_migrations (filename text PRIMARY KEY, applied_at timestamptz DEFAULT now())`
     const files = (await readdir(migrationsDir)).filter((f) => f.endsWith(".sql")).sort()
     for (const file of files) {
-      const body = await readFile(path.join(migrationsDir, file), "utf8")
-      await migrationSql.unsafe(body)
+      await migrationSql.unsafe(await readFile(path.join(migrationsDir, file), "utf8"))
+      await migrationSql`INSERT INTO schema_migrations (filename) VALUES (${file})`
     }
+    // Migrations seed real public providers. Tests must never contact them.
+    await migrationSql`UPDATE providers SET enabled = false`
   } finally {
     await migrationSql.end({ timeout: 5 })
   }
 
   // 2. Open pooled connection for test queries and assertions
-  const sql = postgres(dbUrl, {
-    max: 5,
+  const sql = postgres(url, {
+    max: 10,
     idle_timeout: 10,
     max_lifetime: 60,
     connect_timeout: 10,
     prepare: false,
     onnotice: () => {},
     transform: { undefined: null },
-    // Run all queries in our isolated schema
-    connection: { search_path: `${schema},public` },
   })
 
   async function seedUser(opts: {
@@ -143,8 +145,8 @@ export async function createTestDb(): Promise<TestDb> {
       // (which uses the global sql pool, not our test schema)
       const dt = opts.creditsDt ?? 100
       await sql`
-        INSERT INTO credit_transactions (user_id, amount_dt, direction, type, status)
-        VALUES (${userId}, ${dt}, 'credit', 'admin_grant', 'completed')
+        INSERT INTO credit_transactions (user_id, amount_dt, type, status)
+        VALUES (${userId}, ${dt}, 'admin_grant', 'completed')
       `
       await sql`
         INSERT INTO user_credits (user_id, balance_dt)
@@ -186,6 +188,8 @@ export async function createTestDb(): Promise<TestDb> {
     supportsTools?: boolean
     inputPricePer1M?: number
     outputPricePer1M?: number
+    qualityScore?: number
+    maxOutputTokens?: number
   }): Promise<string> {
     const modelId = opts.modelId ?? "fake/ok"
     const label = opts.label ?? `fake/${modelId}`
@@ -196,8 +200,8 @@ export async function createTestDb(): Promise<TestDb> {
     const outputPricePer1M = opts.outputPricePer1M ?? 0.001
 
     const [row] = await sql<{ id: string }[]>`
-      INSERT INTO models (provider_id, model_id, label, context_window, supports_tools, supports_vision, supports_json_mode, input_price_per_1m, output_price_per_1m, enabled)
-      VALUES (${opts.providerId}, ${modelId}, ${label}, ${contextWindow}, ${supportsTools}, true, true, ${inputPricePer1M}, ${outputPricePer1M}, true)
+      INSERT INTO models (provider_id, model_id, label, context_window, supports_tools, supports_vision, supports_json_mode, input_price_per_1m, output_price_per_1m, enabled, quality_score, max_output_tokens)
+      VALUES (${opts.providerId}, ${modelId}, ${label}, ${contextWindow}, ${supportsTools}, true, true, ${inputPricePer1M}, ${outputPricePer1M}, true, ${opts.qualityScore ?? null}, ${opts.maxOutputTokens ?? null})
       ON CONFLICT (provider_id, model_id) DO UPDATE SET enabled = true
       RETURNING id
     `
@@ -213,13 +217,14 @@ export async function createTestDb(): Promise<TestDb> {
   }
 
   async function cleanup(): Promise<void> {
+    await sql.end({ timeout: 3 })
+    const root = postgres(dbUrl!, { max: 1, connect_timeout: 10, prepare: false, onnotice: () => {} })
     try {
-      // Drop schema with CASCADE to remove all objects
-      await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
+      await root.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
     } finally {
-      await sql.end({ timeout: 3 })
+      await root.end({ timeout: 5 })
     }
   }
 
-  return { sql, schema, seedUser, seedProvider, seedModel, cleanup }
+  return { sql, url, seedUser, seedProvider, seedModel, cleanup }
 }
