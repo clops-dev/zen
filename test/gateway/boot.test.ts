@@ -61,6 +61,22 @@ describe("boot", () => {
     }
   }, 40_000)
 
+  test("G-22: production refuses a bad APP_URL with a clear message", async () => {
+    const db = await createEmptyDb()
+    const production = { NODE_ENV: "production", PROVIDER_KEY_SECRET: "p".repeat(32), WEB_URL: "https://zencode.example.com" }
+    try {
+      for (const [url, reason] of [["http://zencode.example.com", "must start with https://"], ["https://192.168.1.5", "must be a public address"]]) {
+        const res = await boot(db.url, { ...production, APP_URL: url! })
+        expect(res.kid.exitCode).toBe(1)
+        expect(res.log).toContain(`[config] APP_URL ${reason}`)
+        expect(res.log).not.toContain(production.PROVIDER_KEY_SECRET)
+      }
+      expect((await boot(db.url, { ...production, APP_URL: "https://zencode.example.com" })).ready).toBe(true)
+    } finally {
+      await db.cleanup()
+    }
+  }, 40_000)
+
   test("a database at an older schema is upgraded without losing data", async () => {
     const db = await createEmptyDb()
     try {

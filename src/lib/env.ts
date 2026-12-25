@@ -1,4 +1,23 @@
+import { isIP } from "node:net"
 import { z } from "zod"
+import { isPrivateOrReservedIpv4, isPrivateOrReservedIpv6 } from "./ssrf"
+
+const DEV_URL = "http://localhost:8787"
+
+/** Why a public address cannot be used in production, or null. Links in emails
+ * and in the terminal are built from it, so a wrong one breaks every signup. */
+export function publicUrlProblem(value: string | undefined): string | null {
+  if (!value || value === DEV_URL) return "is required in production"
+  const url = new URL(value)
+  if (url.protocol !== "https:") return "must start with https:// in production"
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase()
+  const kind = isIP(host)
+  const internal =
+    kind === 4 ? isPrivateOrReservedIpv4(host)
+    : kind === 6 ? isPrivateOrReservedIpv6(host)
+    : !host.includes(".") || /\.(localhost|local|internal|lan|home|test|invalid)$/.test(host)
+  return internal ? `must be a public address in production, not ${host}` : null
+}
 
 export const envSchema = z.object({
   DATABASE_URL: z.string().url(),
@@ -59,7 +78,7 @@ export const envSchema = z.object({
   // every upstream request to OpenRouter. OpenRouter uses this for
   // attribution and to keep free-tier callers from being deprioritized.
   // Must be a URL — OpenRouter rejects malformed values.
-  APP_URL: z.string().url().default("http://192.168.253.155:8787"),
+  APP_URL: z.string().url().default(DEV_URL),
 
   // Public web URL used by the device auth flow to build the browser-facing
   // verification_url returned to the CLI. Optional — device-auth.ts falls back
@@ -94,9 +113,20 @@ export const envSchema = z.object({
         ? "must differ from SESSION_SECRET"
         : null
   if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["PROVIDER_KEY_SECRET"], message: problem })
+  for (const name of ["APP_URL", "WEB_URL"] as const) {
+    const wrong = publicUrlProblem(value[name])
+    if (wrong) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [name], message: wrong })
+  }
 })
 
-const parsed = envSchema.parse(process.env)
+const result = envSchema.safeParse(process.env)
+if (!result.success) {
+  // Names and reasons only: the values may be secrets.
+  for (const issue of result.error.issues) console.error(`[config] ${issue.path.join(".")} ${issue.message}`)
+  console.error("[config] The gateway did not start. See docs/release-runbook.md for every variable.")
+  process.exit(1)
+}
+const parsed = result.data
 
 /** Read a positive integer env var with a fallback. Used for runtime-tunable
  * values where reading on every access (not at module load) matters — lets
