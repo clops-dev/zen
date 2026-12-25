@@ -157,6 +157,16 @@ describe("error contract", () => {
     })
   }
 
+  test("G-20: embeddings are refused instead of invented", async () => {
+    const user = await db.seedUser()
+    const res = await fetch(server.url + "/v1/embeddings", {
+      method: "POST", headers: { ...bearerHeader(user.rawApiKey), "Content-Type": "application/json" }, body: JSON.stringify({ input: "hello" }),
+    })
+    await check(res, 501, "not_implemented")
+    const list = await fetch(server.url + "/v1/embedding-models", { headers: bearerHeader(user.rawApiKey) })
+    expect(((await list.json()) as any).models).toEqual([])
+  })
+
   test("a database error is not reported as a bad key", async () => {
     const user: SeedUser = await db.seedUser()
     invalidateActiveUserCache()

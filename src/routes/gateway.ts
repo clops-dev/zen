@@ -963,49 +963,8 @@ async function complete(c: Context, held: Held): Promise<Response> {
   return failed()
 }
 
-gateway.get("/embedding-models", requireApiKey(), async (c) => {
-  return c.json({
-    // The ID of the default embedding model Kilo should use
-    defaultModel: "text-embedding-3-small",
-    models: [
-      {
-        id: "text-embedding-3-small",
-        name: "Text Embedding 3 Small",
-        // Make sure this matches the actual dimension size of your model
-        dimension: 1536, 
-        scoreThreshold: 0.5
-      }
-    ],
-    aliases: {}
-  })
-})
+// Not offered. A made-up vector would silently ruin a client's search index.
+gateway.get("/embedding-models", requireApiKey(), (c) => c.json({ defaultModel: null, models: [], aliases: {} }))
 
-gateway.post("/embeddings", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, gatewayRateLimitIpRpm()), async (c) => {
-  const body = await c.req.json().catch(() => null)
-  
-  if (!body || !body.input) {
-    return c.json({ error: "invalid payload" }, 400)
-  }
-  try {
-    const inputs = Array.isArray(body.input) ? body.input : [body.input]
-    const dimensions = body.dimensions || 1536
-    
-    return c.json({
-      object: "list",
-      data: inputs.map((_: unknown, index: number) => ({
-        object: "embedding",
-        // Replace this with actual embeddings from your provider
-        embedding: new Array(dimensions).fill(0),
-        index,
-      })),
-      model: body.model || "text-embedding-3-small",
-      usage: {
-        prompt_tokens: 0,
-        total_tokens: 0,
-      }
-    })
-  } catch (err) {
-    console.error("[gateway] embeddings error:", err)
-    return c.json({ error: "Failed to generate embeddings" }, 500)
-  }
-})
+gateway.post("/embeddings", requireApiKey(), (c) =>
+  apiError(c, 501, "not_implemented", "Embeddings are not available."))
