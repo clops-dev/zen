@@ -1693,6 +1693,7 @@ export function callStreaming(
   let extraOutput = "" // reasoning and tool calls, billed like text
   let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   let cancelled = false
+  let toolIndex = 0 // clients tell parallel tool calls apart by this index
   let gotToolCalls = false  // track if any tool-call chunks were sent
   const created = Math.floor(Date.now() / 1000)
   const id = `chatcmpl-${Date.now()}`
@@ -1864,7 +1865,7 @@ const stream = new ReadableStream({
 
                 delta: {
                   tool_calls: [{
-                    index: 0,
+                    index: toolIndex++,
                     id: chunk.toolCallId,
                     type: "function",
                     function: {
