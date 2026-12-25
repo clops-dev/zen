@@ -400,6 +400,10 @@ describe("ai-call malformed tool-call stream normalization", () => {
                 }]
               }, finish_reason: null }],
             })}\n\n`))
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({
+              id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test-model",
+              choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+            })}\n\n`))
             controller.enqueue(enc.encode("data: [DONE]\n\n"))
             controller.close()
           },
@@ -456,6 +460,10 @@ describe("ai-call malformed tool-call stream normalization", () => {
                   { type: "function" }
                 ]
               }, finish_reason: null }],
+            })}\n\n`))
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({
+              id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: "test-model",
+              choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
             })}\n\n`))
             controller.enqueue(enc.encode("data: [DONE]\n\n"))
             controller.close()

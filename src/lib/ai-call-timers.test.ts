@@ -179,6 +179,10 @@ async function startSlowChunkServer(opts: {
               choices: [{ index: 0, delta: { content: "y" }, finish_reason: null }],
             })}\n\n`))
           }
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({
+            id: "x", object: "chat.completion.chunk", created: 0, model: "m",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          })}\n\n`))
           controller.enqueue(enc.encode("data: [DONE]\n\n"))
           controller.close()
         },

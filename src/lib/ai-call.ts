@@ -125,6 +125,8 @@ export function chatCompletionsBodyToResponses(body: Record<string, unknown>): R
   delete out.presence_penalty
   delete out.frequency_penalty
   delete out.user
+  // Responses reports usage on its own and rejects this option.
+  delete out.stream_options
 
   return out
 }
@@ -154,6 +156,23 @@ export interface CallResult {
   inputTokens: number
   outputTokens: number
   finishReason?: string
+}
+
+/** Output sent to the client so far, for billing a stream that did not finish. */
+export interface StreamProgress {
+  /** Everything the model produced: text, reasoning and tool calls. */
+  output: string
+  /** Usage reported by the upstream, 0 when it reported none. */
+  inputTokens: number
+  outputTokens: number
+}
+
+/** The upstream closed the stream without saying that the answer is complete. */
+export class TruncatedStreamError extends Error {
+  constructor() {
+    super("upstream closed the stream without a finish reason")
+    this.name = "TruncatedStreamError"
+  }
 }
 
 export interface StreamStartResult {
@@ -663,31 +682,13 @@ function transformResponsesSseToChatCompletionsSse(res: Response): Response {
         return `data: ${JSON.stringify(finishChunk)}\n\ndata: ${JSON.stringify(usageChunk)}\n\ndata: [DONE]`
       }
       // `response.failed` / a bare `error` event: the upstream call died
-      // mid-stream. Terminate with [DONE] rather than letting the
-      // connection sit open — any content already streamed still reaches
-      // the client, and the gateway's fallback loop isn't blocked behind
-      // an idle-timeout it would otherwise have to wait out.
+      // mid-stream. Pass it on as an error, never as a normal end, so the
+      // client does not take a cut answer for a complete one.
       if (parsed.type === "response.failed" || parsed.type === "error") {
-        const id = parsed.response?.id ?? `chatcmpl_${Date.now()}`
-        const created = Math.floor(Date.now() / 1000)
-        const finishChunk = {
-          id, object: "chat.completion.chunk", created,
-          choices: [
-            {
-              index: 0,
-              delta: {},
-              finish_reason: "stop",
-            },
-          ],
-        }
-        // See note in the `response.completed` branch above — usage goes on
-        // its own empty-choices chunk so the AI SDK's parser actually picks it up.
-        const usageChunk = {
-          id, object: "chat.completion.chunk", created,
-          choices: [],
-          usage: usageFromResponse(parsed),
-        }
-        return `data: ${JSON.stringify(finishChunk)}\n\ndata: ${JSON.stringify(usageChunk)}\n\ndata: [DONE]`
+        const error = parsed.response?.error ?? parsed.error ?? parsed
+        return `data: ${JSON.stringify({
+          error: { message: String(error?.message ?? "upstream response failed"), type: "server_error", code: error?.code ?? null },
+        })}\n\ndata: [DONE]`
       }
     } catch {}
     return null
@@ -842,6 +843,17 @@ function makeToolCallNormalizingFetch(customFetch: (input: any, init?: any) => P
     }
 
     let res = await customFetch(input, init)
+
+    // Some OpenAI-compatible hosts reject the option that asks for usage on a
+    // stream. Serve the request without it; the usage is then estimated.
+    if ((res.status === 400 || res.status === 422) && typeof init?.body === "string" && init.body.includes('"stream_options"')) {
+      if (/stream_options|include_usage/i.test(await res.clone().text())) {
+        const body = JSON.parse(init.body)
+        delete body.stream_options
+        init = { ...init, body: JSON.stringify(body) }
+        res = await customFetch(input, init)
+      }
+    }
 
     // Fallback/translation for other OpenAI-compatible hosts that reject
     // Chat Completions and require the Responses API.
@@ -1103,6 +1115,7 @@ export function buildOpenAICompatibleModel(target: RouteTarget) {
     apiKey: isAzure ? undefined : (target.apiKey || undefined),
     headers,
     fetch: makeToolCallNormalizingFetch() as unknown as typeof fetch,
+    includeUsage: true,
   })
   return provider(target.modelId)
 }
@@ -1128,6 +1141,7 @@ export function buildCustomModel(target: RouteTarget) {
     apiKey: target.apiKey || undefined,
     headers,
     fetch: makeToolCallNormalizingFetch() as unknown as typeof fetch,
+    includeUsage: true,
   })
   return provider(target.modelId)
 }
@@ -1555,7 +1569,7 @@ export function callStreaming(
   tools?: any[],
   toolChoice?: any,
   deadlineMs?: number,
-): { response: Response; started: Promise<StreamStartResult>; done: Promise<CallResult> } {
+): { response: Response; started: Promise<StreamStartResult>; done: Promise<CallResult>; progress: () => StreamProgress } {
   const adapted = adaptRequestForCapabilities(
     messages, tools, toolChoice,
     target.supportsTools, target.supportsVision,
@@ -1676,6 +1690,9 @@ export function callStreaming(
   const encoder = new TextEncoder()
   let fullContent = ""
   let gotAnyContent = false
+  let extraOutput = "" // reasoning and tool calls, billed like text
+  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+  let cancelled = false
   let gotToolCalls = false  // track if any tool-call chunks were sent
   const created = Math.floor(Date.now() / 1000)
   const id = `chatcmpl-${Date.now()}`
@@ -1756,6 +1773,10 @@ const stream = new ReadableStream({
         }
       }, 15_000)
 
+      let sdkFinishReason: string | undefined
+      let complete = false // the upstream gave a finish reason
+      let failed = false
+      let succeeded = false
       const iterator = result.fullStream[Symbol.asyncIterator]()
       try {
         while (true) {
@@ -1763,7 +1784,7 @@ const stream = new ReadableStream({
             iterator.next(),
             racePromise
           ])
-          if (isDone) break
+          if (isDone || cancelled) break
 
           // First valid chunk? Switch timer regime: clear the pre-first-byte
           // timers, arm the idle timer. The first-token timer firing after
@@ -1809,6 +1830,7 @@ const stream = new ReadableStream({
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(responseChunk)}\n\n`))
             lastEnqueueAt = Date.now()
           } else if (chunk.type === 'reasoning-delta') {
+            extraOutput += chunk.text
             if (!gotAnyContent) {
               gotAnyContent = true
               settleStarted({ ok: true })
@@ -1834,6 +1856,7 @@ const stream = new ReadableStream({
             }
             gotToolCalls = true
             const rawArgs = (chunk as any).args ?? (chunk as any).input
+            extraOutput += chunk.toolName + normalizeToolArgs(rawArgs)
             const responseChunk = {
               id, object: "chat.completion.chunk", created, model: modelLabel,
               choices: [{
@@ -1855,11 +1878,21 @@ const stream = new ReadableStream({
             }
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(responseChunk)}\n\n`))
             lastEnqueueAt = Date.now()
+          } else if (chunk.type === 'finish-step') {
+            usage = {
+              inputTokens: chunk.usage.inputTokens ?? 0,
+              outputTokens: chunk.usage.outputTokens ?? 0,
+              totalTokens: chunk.usage.totalTokens ?? 0,
+            }
+            sdkFinishReason = chunk.finishReason
+            complete = chunk.rawFinishReason != null
           } else if (chunk.type === 'error') {
             sdkRejection = (chunk as any).error
+            failed = true
             break
           }
         }
+        if (cancelled) return
 
         if (!gotAnyContent) {
           // Pick the most informative error in priority order:
@@ -1878,18 +1911,9 @@ const stream = new ReadableStream({
           return
         }
 
-        let usage: any = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
-        let sdkFinishReason: string | undefined = undefined
-        try {
-          usage = (await result.usage) ?? usage
-        } catch (e) {
-          if (!sdkRejection) sdkRejection = e
-        }
-        try {
-          sdkFinishReason = await result.finishReason
-        } catch (e) {
-          if (!sdkRejection) sdkRejection = e
-        }
+        if (failed) throw sdkRejection ?? new TruncatedStreamError()
+        if (!complete) throw new TruncatedStreamError()
+
         const finishReason = toOpenAIFinishReason(sdkFinishReason, gotToolCalls)
         const finalChunk = {
           id, object: "chat.completion.chunk", created, model: modelLabel,
@@ -1900,30 +1924,51 @@ const stream = new ReadableStream({
             total_tokens: usage.totalTokens ?? 0,
           },
         }
+        succeeded = true
+        // Before the last chunk: once the client sees the end, its stream slot
+        // is free and its bill is on the way.
+        resolveDone({
+          content: fullContent,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+        })
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(finalChunk)}\n\n`))
         controller.enqueue(encoder.encode("data: [DONE]\n\n"))
         controller.close()
-
-        resolveDone({
-          content: fullContent,
-          inputTokens: usage.inputTokens ?? 0,
-          outputTokens: usage.outputTokens ?? 0,
-        })
       } catch (err: unknown) {
         iterator.return?.()
         // Same priority as the !gotAnyContent branch: SDK rejection
         // (e.g. APICallError with statusCode) > our own timeout > original
         // thrown error.
         const finalErr = sdkRejection ?? abortCause ?? err
-        if (!startedSettled) settleStarted({ ok: false, error: finalErr as Error })
-        controller.error(finalErr)
         rejectDone(finalErr)
+        if (cancelled || succeeded) return
+        if (!gotAnyContent) {
+          settleStarted({ ok: false, error: finalErr as Error })
+          controller.error(finalErr)
+          return
+        }
+        // The client already holds part of the answer. Say that it is cut, in
+        // the stream itself: a dropped connection looks like an end to many
+        // clients, and a normal end would be a lie.
+        const event = {
+          error: {
+            message: "The answer was interrupted before it was complete. Only the part you received is billed. Please retry.",
+            type: "upstream_error",
+            code: "stream_interrupted",
+          },
+        }
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`))
+        controller.close()
       } finally {
         clearAllTimers()
+        // Every exit but a complete answer leaves an upstream call to stop.
+        if (!succeeded) abortController.abort()
         iterator.return?.()
       }
     },
     cancel() {
+      cancelled = true
       stopHeartbeat()
       // Abort the upstream request immediately so the provider stops
       // streaming AND we don't keep its slot occupied (and burn tokens)
@@ -1948,5 +1993,6 @@ const stream = new ReadableStream({
     response: new Response(stream, { headers: SSE_HEADERS }),
     started,
     done,
+    progress: () => ({ output: fullContent + extraOutput, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }),
   }
 }
