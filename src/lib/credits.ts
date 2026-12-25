@@ -355,35 +355,31 @@ export async function getPendingPaymentDemands() {
     created_at: r.created_at,
   }))
 }
+async function notPending(db: any, transactionId: string): Promise<Error> {
+  const [row] = await db`SELECT status FROM credit_transactions WHERE id = ${transactionId}`
+  return new Error(row ? `Transaction is already ${row.status}` : "Transaction not found")
+}
+
 
 export async function confirmPaymentDemand(
   transactionId: string,
   adminUserId: string,
   note?: string,
 ) {
+    const suffix = note ? `Confirmed by admin: ${note}` : null
+    // The condition on 'pending' is what makes confirm and reject exclusive.
   return await sql.begin(async (tx) => {
     const [txRow] = await tx`
-      SELECT id, user_id, amount_dt, status, type, admin_note
-      FROM credit_transactions
-      WHERE id = ${transactionId} FOR UPDATE
-    `
-    if (!txRow) throw new Error("Transaction not found")
-    if (txRow.status !== "pending") throw new Error(`Transaction is already ${txRow.status}`)
+      UPDATE credit_transactions
+      SET status = 'completed',
+          admin_note = COALESCE(NULLIF(CONCAT_WS(' | ', NULLIF(admin_note, ''), ${suffix}::text), ''), 'Confirmed by admin'),
+          created_by = ${adminUserId}
+      WHERE id = ${transactionId} AND status = 'pending'
+      RETURNING user_id, amount_dt
+    if (!txRow) throw await notPending(tx, transactionId)
 
     const amountDt = Number(txRow.amount_dt)
     const userId = txRow.user_id
-    const baseNote = txRow.admin_note ?? ""
-    const updatedNote = note
-      ? (baseNote ? `${baseNote} | Confirmed by admin: ${note}` : `Confirmed by admin: ${note}`)
-      : (baseNote || "Confirmed by admin")
-
-    // Mark status completed
-    await tx`
-      UPDATE credit_transactions
-      SET status = 'completed',
-          admin_note = ${updatedNote},
-          created_by = ${adminUserId}
-      WHERE id = ${transactionId}
     `
 
     // Ensure balance row exists
@@ -419,19 +415,13 @@ export async function rejectPaymentDemand(
   note?: string,
 ) {
   const [txRow] = await withDbResilience(() => sql`
-    SELECT id, user_id, amount_dt, status
-    FROM credit_transactions
-    WHERE id = ${transactionId}
-  `)
-  if (!txRow) throw new Error("Transaction not found")
-  if (txRow.status !== "pending") throw new Error(`Transaction is already ${txRow.status}`)
-
-  await withDbResilience(() => sql`
     UPDATE credit_transactions
     SET status = 'failed',
         admin_note = ${note ?? "Rejected by admin"},
         created_by = ${adminUserId}
-    WHERE id = ${transactionId}
+    WHERE id = ${transactionId} AND status = 'pending'
+    RETURNING id
+  if (!txRow) throw await notPending(sql, transactionId)
   `)
 
   return { ok: true, transaction_id: transactionId, status: "failed" }
