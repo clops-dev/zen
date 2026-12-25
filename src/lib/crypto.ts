@@ -6,10 +6,10 @@ const IV_LENGTH = 12 // 96 bits for GCM
 const CURRENT_KEY_ID = "k1"
 
 /**
- * Derives a 32-byte AES key from PROVIDER_KEY_SECRET or fallback SESSION_SECRET
+ * Derives a 32-byte AES key. New secrets always use PROVIDER_KEY_SECRET;
+ * without it (development only) they use SESSION_SECRET.
  */
-function getMasterKey(keyId = CURRENT_KEY_ID): Buffer {
-  const secret = process.env.PROVIDER_KEY_SECRET || env.SESSION_SECRET || "fallback-master-key-32-chars-min!"
+function getMasterKey(keyId = CURRENT_KEY_ID, secret = process.env.PROVIDER_KEY_SECRET || env.SESSION_SECRET): Buffer {
   // Hash with salt to ensure exactly 32 bytes (256 bits)
   return createHash("sha256").update(`${keyId}:${secret}`).digest()
 }
@@ -70,11 +70,17 @@ export function decryptSecret(cipherText: string | null | undefined): string {
   const authTag = Buffer.from(parts[4], "hex")
   const encrypted = parts[5]
 
-  const key = getMasterKey(keyId)
-  const decipher = createDecipheriv(ALGORITHM, key, iv)
-  decipher.setAuthTag(authTag)
-
-  let decrypted = decipher.update(encrypted, "hex", "utf8")
-  decrypted += decipher.final("utf8")
-  return decrypted
+  const open = (key: Buffer): string => {
+    const decipher = createDecipheriv(ALGORITHM, key, iv)
+    decipher.setAuthTag(authTag)
+    return decipher.update(encrypted, "hex", "utf8") + decipher.final("utf8")
+  }
+  try {
+    return open(getMasterKey(keyId))
+  } catch (err) {
+    // Rows saved before PROVIDER_KEY_SECRET was set are encrypted with
+    // SESSION_SECRET. Saving the provider key again moves it to the new secret.
+    if (!process.env.PROVIDER_KEY_SECRET) throw err
+    return open(getMasterKey(keyId, env.SESSION_SECRET))
+  }
 }

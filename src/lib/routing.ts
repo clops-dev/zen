@@ -1,3 +1,5 @@
+import { decryptSecret } from "./crypto"
+import { log } from "./logger"
 import { sql, withDbResilience } from "./db"
 import type { ComplexityTier } from "./db"
 
@@ -244,13 +246,44 @@ async function getAnyCandidate(): Promise<Candidate[]> {
   return available
 }
 
+/** Ceiling for one answer, whatever the client asks. The CLI never asks for more. */
+export const MAX_OUTPUT_TOKENS = 32_000
+
+/** Most output a model may be asked for: its own limit when known, otherwise
+ * half its context window (at least 4096). */
+export function outputCeiling(target: Pick<RouteTarget, "maxOutputTokens" | "contextWindow">): number {
+  const own = target.maxOutputTokens
+    ?? (target.contextWindow ? Math.max(4096, Math.floor(target.contextWindow / 2)) : MAX_OUTPUT_TOKENS)
+  return Math.min(own, MAX_OUTPUT_TOKENS)
+}
+
+/** Customers may only name `zen/*` aliases, or `auto`. Provider model names
+ * would let them choose, and discover, what is behind an alias. */
+export async function isCustomerModel(name: string | undefined): Promise<boolean> {
+  const clean = name?.trim().toLowerCase()
+  if (!clean || clean === "auto") return true
+  return clean.startsWith("zen/") && (await findAliasTarget(clean)) !== null
+}
+
+/** Provider keys are encrypted at rest; older rows are plain text. A key that
+ * cannot be decrypted becomes empty: the upstream answers 401 and the request
+ * falls back to another provider instead of failing. */
+function providerKey(c: Candidate): string {
+  try {
+    return decryptSecret(c.api_key)
+  } catch {
+    log.error("provider key cannot be decrypted, save it again in the admin panel", { provider: c.provider_name })
+    return ""
+  }
+}
+
 function toTarget(c: Candidate): RouteTarget {
   return {
     modelRowId: c.model_row_id,
     providerId: c.provider_id,
     providerName: c.provider_name,
     baseUrl: c.base_url,
-    apiKey: c.api_key,
+    apiKey: providerKey(c),
     modelId: c.model_id,
     label: `${c.provider_name}/${c.model_id}`,
     inputPricePer1M: Number(c.input_price_per_1m),
