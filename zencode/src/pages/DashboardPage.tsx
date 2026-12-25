@@ -46,13 +46,13 @@ export const DashboardPage = () => {
 
       <Card accent className="p-6 scanlines">
         <div className="flex items-center justify-between gap-4">
-          <span className="text-xs font-bold tracking-widest uppercase text-fg">{paid ? 'Credit usage' : (user.trial_status ?? 'Free trial: active')}</span>
+          <span className="text-xs font-bold tracking-widest uppercase text-fg">{paid ? 'Credit usage' : (user.trial_status ?? 'Trial active')}</span>
           {usage && <span className={`text-sm font-mono font-bold ${textColor}`}>{usage.percentage.toFixed(0)}% used</span>}
         </div>
 
         {usage ? <div className="mt-5 h-3 bg-bg-subtle border border-border rounded overflow-hidden" role="progressbar" aria-label="Credit usage" aria-valuenow={usage.percentage} aria-valuemin={0} aria-valuemax={100}>
           <div className={`h-full transition-all duration-500 ${color}`} style={{ width: `${usage.percentage}%` }} />
-        </div> : <p className="mt-5 text-sm text-fg-muted">{user.trial_status ?? 'Free trial: active'}</p>}
+        </div> : <p className="mt-5 text-sm text-fg-muted">{user.trial_status ?? 'Trial active'}</p>}
 
         {usage ? <div className="mt-4 flex items-center justify-between gap-4 text-sm">
           <span className="text-fg-muted">Remaining credits</span>

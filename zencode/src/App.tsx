@@ -1,15 +1,13 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { DashboardPage } from '@/pages/DashboardPage';
-import { ModelsPage } from '@/pages/ModelsPage';
 import { UsagePage } from '@/pages/UsagePage';
 import { CliPage } from '@/pages/CliPage';
-import { DocsPage } from '@/pages/DocsPage';
+import { ApiKeysPage } from '@/pages/ApiKeysPage';
 import { CreditsPage } from '@/pages/CreditsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { LandingPage } from '@/pages/LandingPage';
-import { DeviceSuccessPage } from '@/pages/DeviceSuccessPage';
 import { useAuth } from '@/hooks/useAuth';
 
 export const App = () => {
@@ -44,9 +42,6 @@ export const App = () => {
         element={isAuthenticated ? <Navigate to="/app/dashboard" replace /> : <LoginPage />}
       />
 
-      {/* Device flow success confirmation */}
-      <Route path="/device-success" element={<DeviceSuccessPage />} />
-
       {/* Protected dashboard routes — require authenticated session */}
       <Route
         path="/app"
@@ -54,11 +49,12 @@ export const App = () => {
       >
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
-        <Route path="api-keys" element={<Navigate to="/app/dashboard" replace />} />
-        <Route path="models" element={<ModelsPage />} />
+        <Route path="api-keys" element={<ApiKeysPage />} />
         <Route path="usage" element={<UsagePage />} />
         <Route path="cli" element={<CliPage />} />
-        <Route path="docs/*" element={<DocsPage />} />
+        {/* Pages that only held sample content; old links go to the CLI guide. */}
+        <Route path="models" element={<Navigate to="/app/cli" replace />} />
+        <Route path="docs/*" element={<Navigate to="/app/cli" replace />} />
         {/* Credits replaces the old billing page */}
         <Route path="credits" element={<CreditsPage />} />
         {/* Keep /billing working as a redirect for any old bookmarks */}

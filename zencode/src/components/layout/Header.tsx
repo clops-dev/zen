@@ -1,4 +1,4 @@
-import { Menu, Bell, Search } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 
 interface HeaderProps {
@@ -44,20 +44,7 @@ export const Header = ({ onMenuClick, title, subtitle }: HeaderProps) => {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="hidden md:flex items-center gap-2 h-9 px-3 bg-bg-subtle border border-border rounded-md text-xs text-fg-subtle">
-            <Search size={13} />
-            <span>Search...</span>
-            <kbd className="px-1.5 py-0.5 ml-4 bg-bg border border-border rounded text-[10px]">
-              ⌘K
-            </kbd>
-          </div>
-
-          <button className="relative p-2 text-fg-muted hover:text-fg transition-colors">
-            <Bell size={16} />
-            <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-brand rounded-full" />
-          </button>
-
-          <div className="hidden sm:flex items-center gap-2 pl-3 ml-1 border-l border-border">
+          <div className="hidden sm:flex items-center gap-2">
             {/* Real user avatar or fallback initials */}
             {user?.avatar_url ? (
               <img

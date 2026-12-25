@@ -13,6 +13,8 @@ interface AuthContextValue {
   refresh: () => Promise<void>;
   /** Logs the user out server-side and redirects to /login. */
   logout: () => Promise<void>;
+  /** Drops what this browser remembers, after the server ended the session. */
+  forget: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -67,19 +69,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await fetchMe();
   }, [fetchMe]);
 
+  const forget = useCallback(() => {
+    setUser(null);
+    localStorage.removeItem(STORAGE_KEY);
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await api.logout();
     } catch {
       // Best-effort — proceed to login page regardless.
     }
-    setUser(null);
-    localStorage.removeItem(STORAGE_KEY);
+    forget();
     navigate('/login', { replace: true });
-  }, [navigate]);
+  }, [navigate, forget]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, refresh, logout }}>
+    <AuthContext.Provider value={{ user, loading, refresh, logout, forget }}>
       {children}
     </AuthContext.Provider>
   );

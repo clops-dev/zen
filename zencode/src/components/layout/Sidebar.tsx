@@ -3,6 +3,8 @@ import {
   LayoutDashboard,
   Activity,
   Coins,
+  KeyRound,
+  Terminal,
   Settings,
   LogOut,
   Circle,
@@ -20,6 +22,8 @@ const navItems = [
   { to: '/app/dashboard',  icon: LayoutDashboard, label: 'Dashboard', glyph: '▣' },
   { to: '/app/usage',      icon: Activity,        label: 'Usage',     glyph: '▤' },
   { to: '/app/credits',    icon: Coins,           label: 'Credits',   glyph: '◎' },
+  { to: '/app/api-keys',   icon: KeyRound,        label: 'API keys',  glyph: '⚿' },
+  { to: '/app/cli',        icon: Terminal,        label: 'CLI',       glyph: '❯' },
   { to: '/app/settings',   icon: Settings,        label: 'Settings',  glyph: '⚙' },
 ];
 
@@ -74,7 +78,6 @@ export const Sidebar = ({ open, onClose }: SidebarProps) => {
           </div>
           <div>
             <div className="text-sm font-bold tracking-wider">ZENCODE</div>
-            <div className="text-[10px] text-fg-subtle uppercase">v7.3.58</div>
           </div>
         </div>
 
@@ -118,7 +121,7 @@ export const Sidebar = ({ open, onClose }: SidebarProps) => {
           <div className="bg-bg-subtle border border-border rounded-md p-3">
             <div className="flex items-center gap-2 mb-2">
               <Circle size={8} className="fill-brand text-brand animate-pulseDot" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">Account Active</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider">Signed in</span>
             </div>
 
             <div className="flex items-center gap-2 mb-2">
@@ -143,7 +146,7 @@ export const Sidebar = ({ open, onClose }: SidebarProps) => {
               <div className="flex items-center gap-1.5">
                 <Zap size={10} className={hasCredits ? 'text-brand' : 'text-fg-muted'} />
                 <span className="text-[10px] text-fg-subtle uppercase">
-                  {hasCredits ? `${creditBalance.toFixed(1)} DT` : 'Free Tier'}
+                  {hasCredits ? `${creditBalance.toFixed(1)} DT` : (user?.trial_status ?? 'Out of credits')}
                 </span>
               </div>
               {!hasCredits && (

@@ -14,6 +14,9 @@ export interface UserProfile {
   id: string;
   email: string;
   avatar_url: string | null;
+  email_verified: boolean;
+  has_password: boolean;
+  state: 'trial_active' | 'trial_finished' | 'active' | 'out_of_credits';
   created_at: string;
   status: 'active';
   active_key_count: number;
@@ -66,34 +69,37 @@ export interface CreditTransaction {
   amount_dt: number;
   type: 'purchase' | 'admin_grant' | 'usage' | 'refund' | 'adjustment';
   status: 'pending' | 'completed' | 'failed' | 'reversed';
-  admin_note: string | null;
   payment_ref: string | null;
+  /** Why a purchase was rejected. */
+  reason: string | null;
   created_at: string;
 }
 
-export interface PurchaseIntentResponse {
-  transaction_id: string;
-  amount_dt: number;
-  usd_value: number;
-  status: 'pending';
-  payment_ref: string | null;
-  message: string;
+export interface CreditPackage {
+  dt: number;
+  usd: number;
 }
 
-export interface PaymentReceipt {
-  transaction_id: string;
-  date: string;
-  amount_paid_dt: number;
-  credits_added_usd?: number;
-  previous_balance_usd?: number;
-  new_balance_usd?: number;
-  status?: string;
+export interface CreditOptions {
+  packages: CreditPackage[];
+  dt_per_usd: number;
+  /** How to pay. Empty while sales are closed. */
+  instructions: string;
 }
 
-export interface PurchaseResponse {
-  ok: boolean;
-  receipt: PaymentReceipt;
-  billing: UserProfile;
+export interface ApiKeyRow {
+  id: string;
+  key_prefix: string;
+  label: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  revoked: boolean;
+}
+
+export interface MfaSetup {
+  secret: string;
+  otpauth_uri: string;
+  recovery_codes: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +120,10 @@ export class ApiError extends Error {
     return this.status === 401 || this.status === 403;
   }
 }
+
+/** What to show for any failure, a lost connection included. */
+export const errorMessage = (err: unknown): string =>
+  err instanceof ApiError && !err.message.startsWith('HTTP ') ? err.message : 'The server cannot be reached. Try again in a moment.';
 
 // ---------------------------------------------------------------------------
 // Core fetch helper
@@ -148,6 +158,9 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+const post = <T,>(path: string, body: unknown = {}): Promise<T> =>
+  apiFetch<T>(path, { method: 'POST', body: JSON.stringify(body) });
+
 // ---------------------------------------------------------------------------
 // Typed API methods
 // ---------------------------------------------------------------------------
@@ -179,35 +192,59 @@ export const api = {
     return Array.isArray(response) ? response : response.transactions;
   },
 
-  /**
-   * Purchase a credit package.
-   * Returns confirmation receipt and updated user billing state.
-   */
-  purchaseCredits(amount_dt: number): Promise<PurchaseResponse> {
-    return apiFetch<PurchaseResponse>('/user-api/credits/purchase', {
-      method: 'POST',
-      body: JSON.stringify({ amount_dt }),
-    });
+  /** Packs on sale and how to pay for them. */
+  getCreditOptions(): Promise<CreditOptions> {
+    return apiFetch('/user-api/credits/options');
   },
 
-  /** Create a pending purchase intent. */
-  purchaseCreditIntent(amount_dt: number): Promise<PurchaseIntentResponse> {
-    return apiFetch<PurchaseIntentResponse>('/user-api/credits/purchase-intent', {
-      method: 'POST',
-      body: JSON.stringify({ amount_dt }),
-    });
+  /** Say that a pack was paid. An admin checks it before the credits arrive. */
+  purchaseCredits(amount_dt: number, reference: string): Promise<{ transaction_id: string }> {
+    return post('/user-api/credits/purchase', { amount_dt, reference });
+  },
+
+  getApiKeys(): Promise<ApiKeyRow[]> {
+    return apiFetch('/user-api/api-keys');
+  },
+
+  /** The key itself is in this answer only. */
+  createApiKey(label: string): Promise<{ api_key: string }> {
+    return post('/user-api/api-keys', { label });
+  },
+
+  revokeApiKey(id: string): Promise<{ ok: boolean }> {
+    return post(`/user-api/api-keys/${id}/revoke`);
+  },
+
+  resendVerification(): Promise<{ message: string }> {
+    return post('/v1/auth/verify-email/resend');
+  },
+
+  changePassword(current_password: string, new_password: string): Promise<{ ok: boolean }> {
+    return post('/user-api/change-password', { current_password, new_password });
+  },
+
+  getMfa(): Promise<{ enabled: boolean }> {
+    return apiFetch('/user-api/mfa');
+  },
+
+  setupMfa(): Promise<MfaSetup> {
+    return post('/user-api/mfa/setup');
+  },
+
+  enableMfa(code: string): Promise<{ ok: boolean }> {
+    return post('/user-api/mfa/enable', { code });
+  },
+
+  disableMfa(code: string): Promise<{ ok: boolean }> {
+    return post('/user-api/mfa/disable', { code });
+  },
+
+  logoutAll(): Promise<{ ok: boolean }> {
+    return post('/user-api/logout-all');
   },
 
   /** Clear the session cookie server-side. */
   logout(): Promise<{ ok: boolean }> {
     return apiFetch<{ ok: boolean }>('/user-api/logout', { method: 'POST', body: '{}' });
-  },
-
-  /** Build Google OAuth URL. */
-  googleLoginUrl(deviceCode?: string | null): string {
-    const params = new URLSearchParams();
-    if (deviceCode) params.set('device_code', deviceCode);
-    const qs = params.toString();
-    return `/auth/google${qs ? `?${qs}` : ''}`;
   },
 };

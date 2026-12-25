@@ -1,6 +1,6 @@
 import { Copy, Check } from 'lucide-react';
 import { useState } from 'react';
-import { copyToClipboard } from '@/lib/utils';
+import { copyToClipboard } from '@/lib/copy';
 import { useToast } from '@/hooks/useToast';
 
 interface CopyButtonProps {

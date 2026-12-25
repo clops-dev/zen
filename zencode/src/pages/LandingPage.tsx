@@ -5,13 +5,9 @@ import {
   Zap,
   Shield,
   Code,
-  Users,
   ArrowRight,
   Check,
-  Star,
-  GitFork,
-  ExternalLink,
-  Mail,
+  Coins,
   LogOut,
   LayoutDashboard,
   Copy,
@@ -19,6 +15,7 @@ import {
 import { Card } from '@/components/ui/card';
 import { useAuth } from '@/hooks/useAuth';
 import { copyToClipboard } from '@/lib/copy';
+import { STEPS } from '@/lib/steps';
 
 interface CreditPackage {
   dt: number;
@@ -31,12 +28,12 @@ interface PricingResponse {
 }
 
 const features = [
-  { icon: Terminal, title: 'Native CLI', desc: 'Runs directly in your terminal. No browser tabs, no context switching. Just code.' },
-  { icon: Zap, title: 'Instant Context', desc: 'Understands your entire codebase instantly. No indexing wait times.' },
-  { icon: Shield, title: 'Privacy First', desc: 'Your code never leaves your machine. Local-first architecture by default.' },
-  { icon: Code, title: 'Multi-Model', desc: 'Switch between Qwen, Claude, GPT-4, DeepSeek. Best model for each task.' },
-  { icon: Users, title: 'Team Ready', desc: 'Shared prompts, team configs, centralized billing. Built for engineering teams.' },
-  { icon: Star, title: 'Extensible', desc: 'Custom tools, MCP servers, webhooks. Bend it to your workflow.' },
+  { icon: Terminal, title: 'In your terminal', desc: 'Work in the folder and the shell you already use.' },
+  { icon: Code, title: 'Reads and edits your project', desc: 'Ask for a change: it opens the files it needs, edits them and runs your commands.' },
+  { icon: Zap, title: 'One model name', desc: 'zen/auto picks a model for each request. Nothing to configure.' },
+  { icon: Coins, title: 'Prepaid credits', desc: 'Buy a pack, use it when you want. No subscription and no surprise bill.' },
+  { icon: Shield, title: 'Your devices, your keys', desc: 'Each device has its own key, which you can revoke from your account.' },
+  { icon: Check, title: 'Free trial', desc: 'Verify your email and try it before you pay.' },
 ];
 
 function CopyButton({ value }: { value: string }) {
@@ -127,12 +124,10 @@ export const LandingPage = () => {
       <section className="pt-28 pb-20 lg:pt-36 lg:pb-24 px-4 lg:px-6">
         <div className="max-w-4xl mx-auto text-center">
           <div className="inline-flex items-center gap-2 px-3 py-1 bg-brand/10 border border-brand/30 rounded-full mb-6">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-brand">v7.3.58</span>
-            <span className="text-[10px] font-bold uppercase tracking-widest text-brand">●</span>
             <span className="text-[10px] font-bold uppercase tracking-widest text-brand">Terminal-first AI</span>
           </div>
           <h1 className="text-4xl lg:text-6xl font-bold tracking-tight mb-6 leading-tight">AI Coding That <span className="text-brand">Lives in Your Terminal</span></h1>
-          <p className="text-lg lg:text-xl text-fg-muted max-w-2xl mx-auto mb-10 leading-relaxed">No browser tabs. No context switching. Zencode brings senior-level AI assistance directly into your workflow — right where you write code.</p>
+          <p className="text-lg lg:text-xl text-fg-muted max-w-2xl mx-auto mb-10 leading-relaxed">Describe a change, and Zencode reads your project, edits the files and runs your commands, right where you write code.</p>
           <a href="#get-started" className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-brand text-black text-xs font-bold uppercase tracking-wider rounded hover:bg-brand-hover">Start Free <ArrowRight size={14} /></a>
         </div>
       </section>
@@ -144,19 +139,14 @@ export const LandingPage = () => {
             <h2 className="text-3xl lg:text-4xl font-bold tracking-tight">From zero to <span className="text-brand">first prompt</span></h2>
           </div>
           <div className="grid gap-5">
-            {[
-              { number: '01', title: 'Install', text: 'Install Zencode globally with npm.', code: 'npm install -g @zencodee-cli/zencode@beta' },
-              { number: '02', title: 'Log in', text: 'Open PowerShell (or any terminal) and log in.', code: 'zencode login', note: 'It opens your browser to authenticate.' },
-              { number: '03', title: 'Open your workspace', text: 'Go to the folder you want to work in and start Zencode. It works on that directory.', code: 'cd path/to/your/project\nzencode' },
-            ].map((step) => (
-              <Card key={step.number} className="p-5">
+            {STEPS.map((step, i) => (
+              <Card key={step.title} className="p-5">
                 <div className="flex items-start gap-4">
-                  <span className="text-xs font-bold text-brand border border-brand/30 bg-brand/10 rounded px-2 py-1">{step.number}</span>
+                  <span className="text-xs font-bold text-brand border border-brand/30 bg-brand/10 rounded px-2 py-1">{`0${i + 1}`}</span>
                   <div className="min-w-0 flex-1">
                     <h3 className="text-base font-bold mb-1">{step.title}</h3>
                     <p className="text-sm text-fg-muted mb-4">{step.text}</p>
                     <CodeBlock value={step.code} />
-                    {step.note && <p className="text-xs text-fg-subtle mt-2">{step.note}</p>}
                   </div>
                 </div>
               </Card>
@@ -173,7 +163,7 @@ export const LandingPage = () => {
 
       <section id="features" className="py-20 lg:py-28 px-4 lg:px-6">
         <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-16"><div className="inline-flex px-3 py-1 bg-brand/10 border border-brand/30 rounded-full mb-4"><span className="text-[10px] font-bold uppercase tracking-widest text-brand">FEATURES</span></div><h2 className="text-3xl lg:text-4xl font-bold tracking-tight mb-4">Built for <span className="text-brand">How You Actually Work</span></h2><p className="text-lg text-fg-muted max-w-2xl mx-auto">Every feature designed around the terminal-first workflow you already know.</p></div>
+          <div className="text-center mb-16"><div className="inline-flex px-3 py-1 bg-brand/10 border border-brand/30 rounded-full mb-4"><span className="text-[10px] font-bold uppercase tracking-widest text-brand">FEATURES</span></div><h2 className="text-3xl lg:text-4xl font-bold tracking-tight mb-4">Built for <span className="text-brand">How You Actually Work</span></h2><p className="text-lg text-fg-muted max-w-2xl mx-auto">What you get today.</p></div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">{features.map((f) => <Card key={f.title} hover className="p-6 h-full"><div className="w-12 h-12 bg-brand/10 border border-brand/30 rounded flex items-center justify-center mb-4"><f.icon size={24} className="text-brand" /></div><h3 className="text-lg font-bold mb-2">{f.title}</h3><p className="text-sm text-fg-muted leading-relaxed">{f.desc}</p></Card>)}</div>
         </div>
       </section>
@@ -189,7 +179,7 @@ export const LandingPage = () => {
 
       <section className="py-20 lg:py-28 px-4 lg:px-6"><div className="max-w-3xl mx-auto text-center"><h2 className="text-3xl lg:text-4xl font-bold tracking-tight mb-6">Ready to Code <span className="text-brand">Faster</span>?</h2><p className="text-lg text-fg-muted mb-10">Install Zencode and bring AI assistance into your terminal.</p><Link to={isAuthenticated ? '/app/dashboard' : '/login'} className="inline-flex items-center justify-center gap-2 px-8 py-3 bg-brand text-black text-xs font-bold uppercase tracking-wider rounded hover:bg-brand-hover">{isAuthenticated ? 'Open Dashboard' : 'Start Free Today'} <ArrowRight size={14} /></Link></div></section>
 
-      <footer className="py-12 px-4 lg:px-6 border-t border-border bg-bg-panel"><div className="max-w-7xl mx-auto"><div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-12"><div className="md:col-span-2"><Link to="/" className="flex items-center gap-2 mb-4"><span className="text-sm font-bold tracking-wider">ZENCODE</span></Link><p className="text-sm text-fg-muted max-w-xs">AI coding CLI that lives in your terminal. Built for developers who value speed, privacy, and control.</p></div><div><h4 className="text-xs font-bold uppercase tracking-wider mb-4">Product</h4><ul className="space-y-2 text-sm text-fg-muted"><li><a href="#features" className="hover:text-brand">Features</a></li><li><a href="#pricing" className="hover:text-brand">Pricing</a></li><li><Link to="/docs/getting-started" className="hover:text-brand">Documentation</Link></li><li><Link to="/app/cli" className="hover:text-brand">CLI Reference</Link></li></ul></div><div><h4 className="text-xs font-bold uppercase tracking-wider mb-4">Legal</h4><ul className="space-y-2 text-sm text-fg-muted"><li><a href="#" className="hover:text-brand">Privacy</a></li><li><a href="#" className="hover:text-brand">Terms</a></li><li><a href="#" className="hover:text-brand">Security</a></li></ul></div></div><div className="pt-8 border-t border-border flex items-center justify-between"><p className="text-[10px] text-fg-subtle uppercase tracking-wider">© 2026 Zencode. All rights reserved.</p><div className="flex items-center gap-4"><a href="#" className="text-fg-muted hover:text-brand" aria-label="GitHub"><GitFork size={16} /></a><a href="#" className="text-fg-muted hover:text-brand" aria-label="Twitter"><ExternalLink size={16} /></a><a href="mailto:hello@zencode.dev" className="text-fg-muted hover:text-brand" aria-label="Email"><Mail size={16} /></a></div></div></div></footer>
+      <footer className="py-12 px-4 lg:px-6 border-t border-border bg-bg-panel"><div className="max-w-7xl mx-auto"><div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-12"><div className="md:col-span-2"><Link to="/" className="flex items-center gap-2 mb-4"><span className="text-sm font-bold tracking-wider">ZENCODE</span></Link><p className="text-sm text-fg-muted max-w-xs">AI coding that lives in your terminal.</p></div><div><h4 className="text-xs font-bold uppercase tracking-wider mb-4">Product</h4><ul className="space-y-2 text-sm text-fg-muted"><li><a href="#features" className="hover:text-brand">Features</a></li><li><a href="#pricing" className="hover:text-brand">Pricing</a></li><li><a href="#get-started" className="hover:text-brand">Installation</a></li></ul></div><div><h4 className="text-xs font-bold uppercase tracking-wider mb-4">Legal</h4><ul className="space-y-2 text-sm text-fg-muted"><li><a href="/terms" className="hover:text-brand">Terms</a></li></ul></div></div><div className="pt-8 border-t border-border flex items-center justify-between"><p className="text-[10px] text-fg-subtle uppercase tracking-wider">© 2026 Zencode. All rights reserved.</p></div></div></footer>
     </div>
   );
 };

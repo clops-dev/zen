@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowRight, Terminal } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { Card } from '@/components/ui/card';
-import { api } from '@/lib/api';
 
 const ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Authentication failed. Please try again.',
@@ -29,7 +28,6 @@ export const LoginPage = () => {
   const [searchParams] = useSearchParams();
   const [cursorOn, setCursorOn] = useState(true);
 
-  const deviceCode = searchParams.get('code');
   const errorKey = searchParams.get('error');
   const errorMessage = errorKey ? (ERROR_MESSAGES[errorKey] ?? `Authentication error: ${errorKey}`) : null;
 
@@ -37,14 +35,6 @@ export const LoginPage = () => {
     const i = setInterval(() => setCursorOn((v) => !v), 500);
     return () => clearInterval(i);
   }, []);
-
-  const handleGoogleLogin = () => {
-    // Navigate to the backend OAuth initiation endpoint.
-    // The backend will redirect back to /auth/google/callback after Google auth,
-    // which will then approve the device code if one is present and redirect
-    // the browser to /zencode/device-success or /zencode/app/dashboard.
-    window.location.href = api.googleLoginUrl(deviceCode);
-  };
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-bg">
@@ -61,25 +51,9 @@ export const LoginPage = () => {
             <h1 className="text-xl font-bold tracking-widest">ZENCODE</h1>
           </div>
           <p className="text-xs text-fg-muted uppercase tracking-wider">
-            Developer Portal
+            Your account
           </p>
         </div>
-
-        {/* CLI device-flow banner */}
-        {deviceCode && (
-          <div className="mb-4 px-4 py-3 border border-brand/40 bg-brand/5 rounded-md flex items-start gap-3">
-            <Terminal size={14} className="text-brand mt-0.5 shrink-0" />
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-brand mb-0.5">
-                CLI Connection Request
-              </p>
-              <p className="text-[11px] text-fg-muted">
-                Sign in with Google below to authorise your terminal session.
-                You can close this tab once connected.
-              </p>
-            </div>
-          </div>
-        )}
 
         {/* Error message */}
         {errorMessage && (
@@ -90,35 +64,32 @@ export const LoginPage = () => {
 
         <Card className="p-6">
           <div className="text-center mb-6">
-            <p className="text-sm font-medium mb-1">
-              {deviceCode ? 'Authorise CLI Access' : 'Sign in to Zencode'}
-            </p>
-            <p className="text-[11px] text-fg-muted">
-              {deviceCode
-                ? 'One click to connect your terminal to your account.'
-                : 'Use your Google account to access your developer dashboard.'}
-            </p>
+            <p className="text-sm font-medium">Sign in to Zencode</p>
           </div>
 
-          <button
-            onClick={handleGoogleLogin}
+          <a
+            href="/auth/google"
             className="w-full inline-flex items-center justify-center gap-3 px-4 py-3 bg-white text-gray-800 text-sm font-semibold rounded-md hover:bg-gray-50 active:scale-[0.98] transition-all shadow-sm border border-gray-200 btn-press"
           >
             <GoogleIcon />
             <span>Continue with Google</span>
             <ArrowRight size={14} className="ml-auto text-gray-500" />
-          </button>
+          </a>
 
-          <p className="mt-5 text-center text-[10px] text-fg-subtle leading-relaxed">
-            Signing in with Google creates your Zencode account automatically.
-            No separate password required.
+          <a href="/login" className="mt-3 w-full inline-flex items-center justify-center px-4 py-3 text-sm font-semibold rounded-md border border-border hover:bg-bg-card btn-press">
+            Continue with email
+          </a>
+
+          <p className="mt-5 text-center text-[11px] text-fg-subtle leading-relaxed">
+            New here? <a href="/signup" className="text-brand hover:underline">Create an account</a>.
+            By signing in with Google for the first time, you accept the <a href="/terms" className="text-brand hover:underline">terms</a>.
           </p>
         </Card>
 
         {/* Version cursor */}
         <div className="text-center mt-6 text-[10px] text-fg-subtle uppercase tracking-wider font-mono">
           <span className={cursorOn ? 'opacity-100' : 'opacity-0'}>▊</span>
-          <span className="ml-2">v7.3.58 · ready</span>
+          <span className="ml-2">ready</span>
         </div>
       </div>
     </div>

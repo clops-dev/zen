@@ -15,14 +15,17 @@ export const UsagePage = () => {
   const [range, setRange] = useState<Range>('30');
   const [dailyData, setDailyData] = useState<DailyUsage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   const loadUsage = useCallback(async () => {
     try {
       setLoading(true);
+      setFailed(false);
       const days = range === '7' ? 7 : range === '30' ? 30 : 90;
       const data = await api.getDailyUsage(days);
       setDailyData(data);
     } catch (err) {
+      setFailed(true);
       console.error('[UsagePage] Failed to fetch usage:', err);
     } finally {
       setLoading(false);
@@ -96,9 +99,9 @@ export const UsagePage = () => {
     { label: 'Total Requests', value: formatNumber(user?.total_requests ?? totalRequests), subtext: 'All-time requests', icon: Activity, color: 'text-brand' },
     { label: 'Total Tokens', value: formatTokens(user?.total_tokens ?? totalTokens), subtext: `${formatTokens(user?.input_tokens ?? totalInputTokens)} in · ${formatTokens(user?.output_tokens ?? totalOutputTokens)} out`, icon: Coins, color: 'text-brand' },
     ...(paid ? [
-      { label: 'Total Usage Cost', value: `$${usageCostUsd.toFixed(6)}`, subtext: 'Real model pricing', icon: DollarSign, color: 'text-brand' },
+      { label: 'Total Usage Cost', value: `$${usageCostUsd.toFixed(6)}`, subtext: 'All time', icon: DollarSign, color: 'text-brand' },
       { label: 'Remaining Credits', value: `$${remainingUsd.toFixed(6)}`, subtext: `≈ ${remainingDt.toFixed(2)} DT`, icon: Zap, color: 'text-brand' },
-    ] : [{ label: 'Free trial', value: user?.trial_status ?? 'Free trial: active', subtext: user?.trial_cta ?? 'Add credits to continue', icon: Zap, color: 'text-brand' }]),
+    ] : [{ label: 'Free trial', value: user?.trial_status ?? 'Trial active', subtext: user?.trial_cta ?? 'Add credits to continue', icon: Zap, color: 'text-brand' }]),
   ];
 
   return (
@@ -107,9 +110,9 @@ export const UsagePage = () => {
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <div className="text-[10px] text-fg-subtle uppercase tracking-widest mb-1">~/usage</div>
-          <h1 className="text-2xl font-bold tracking-tight">Real Usage Analytics</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Usage</h1>
           <p className="text-sm text-fg-muted mt-1">
-            Real-time tracking of requests, token consumption, and cost in USD.
+            Requests and tokens of your account.
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -133,7 +136,7 @@ export const UsagePage = () => {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2"><Zap size={14} className="text-brand" /><span className="text-xs font-bold uppercase tracking-wider">{paid ? 'Available AI Credits' : 'Free trial'}</span></div>
-            {paid ? <><div className="flex items-baseline gap-3 pt-1"><span className="text-3xl font-bold font-mono">${remainingUsd.toFixed(6)} <span className="text-brand text-lg font-bold">({remainingDt.toFixed(2)} DT)</span></span></div><p className="text-[11px] text-fg-muted">Purchased: ${purchasedUsd.toFixed(2)} · Usage: ${usageCostUsd.toFixed(6)} · Remaining: ${remainingUsd.toFixed(6)}</p></> : <p className="text-lg font-bold pt-1">{user?.trial_status ?? 'Free trial: active'}</p>}
+            {paid ? <><div className="flex items-baseline gap-3 pt-1"><span className="text-3xl font-bold font-mono">${remainingUsd.toFixed(6)} <span className="text-brand text-lg font-bold">({remainingDt.toFixed(2)} DT)</span></span></div><p className="text-[11px] text-fg-muted">Purchased: ${purchasedUsd.toFixed(2)} · Usage: ${usageCostUsd.toFixed(6)} · Remaining: ${remainingUsd.toFixed(6)}</p></> : <p className="text-lg font-bold pt-1">{user?.trial_status ?? 'Trial active'}</p>}
           </div>
           <Link
             to="/app/credits"
@@ -234,7 +237,6 @@ export const UsagePage = () => {
             <div className="w-2 h-2 bg-brand" />
             <span className="text-xs font-bold tracking-wider uppercase">Daily Usage History</span>
           </div>
-          <span className="text-[10px] text-fg-subtle uppercase">Cost in USD ($)</span>
         </div>
         <Table>
           <Thead>
@@ -243,7 +245,7 @@ export const UsagePage = () => {
               <Th align="right">Requests</Th>
               <Th align="right">Input Tokens</Th>
               <Th align="right">Output Tokens</Th>
-              <Th align="right">Cost (USD)</Th>
+              {paid && <Th align="right">Cost (USD)</Th>}
             </Tr>
           </Thead>
           <Tbody>
@@ -256,7 +258,7 @@ export const UsagePage = () => {
             ) : dailyData.length === 0 ? (
               <Tr>
                 <Td align="center" className="text-fg-subtle py-8">
-                  <div className="text-xs uppercase tracking-wider">No usage recorded for this period</div>
+                  <div className="text-xs uppercase tracking-wider">{failed ? 'Usage could not be loaded' : 'No usage recorded for this period'}</div>
                 </Td>
               </Tr>
             ) : (
@@ -274,9 +276,9 @@ export const UsagePage = () => {
                     </Td>
                     <Td align="right" className="font-mono">{formatTokens(d.input_tokens)}</Td>
                     <Td align="right" className="font-mono">{formatTokens(d.output_tokens)}</Td>
-                    <Td align="right" className="text-brand font-mono font-bold">
-                      {paid ? `$${(costUsd ?? 0).toFixed(6)}` : '—'}
-                    </Td>
+                    {paid && <Td align="right" className="text-brand font-mono font-bold">
+                      ${(costUsd ?? 0).toFixed(6)}
+                    </Td>}
                   </Tr>
                 );
               })
