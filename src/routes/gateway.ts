@@ -36,8 +36,9 @@ import { recordRequestMetrics, recordStageMs } from "../lib/metrics"
 import { getActiveUserDetailed } from "../lib/active-user"
 import { getClientIp } from "../lib/client-ip"
 import { reevaluateDeviceSignal } from "../lib/abuse-signals"
-import { apiError, outOfCredits } from "../lib/api-error"
+import { apiError, outOfCredits, topUpUrl } from "../lib/api-error"
 import { siteUrl } from "../lib/mailer"
+import { accountState, MIN_REQUEST_USD, usdToDt } from "../lib/credits"
 
 export const gateway = new Hono()
 
@@ -316,6 +317,38 @@ gateway.get("/models", requireApiKey(), async (c) => {
   })
 })
 
+// What a client with an API key may show about its account.
+gateway.get("/account", requireApiKey(), async (c) => {
+  const user = c.var.apiUser
+  const account = await accountState(user.id)
+  const [totals] = await withDbResilience(() => sql`
+    SELECT count(*)::int AS requests, COALESCE(sum(input_tokens), 0) AS input_tokens,
+      COALESCE(sum(output_tokens), 0) AS output_tokens, COALESCE(sum(cost_usd), 0) AS cost_usd
+    FROM ai_requests WHERE user_id = ${user.id} AND (status = 'success' OR cost_usd > 0) AND created_at > now() - interval '30 days'
+  `)
+  const recent = await withDbResilience(() => sql`
+    SELECT created_at, input_tokens, output_tokens, cost_usd FROM ai_requests
+    WHERE user_id = ${user.id} AND (status = 'success' OR cost_usd > 0) ORDER BY created_at DESC LIMIT 10
+  `)
+  const entry = (row: any) => ({
+    input_tokens: Number(row.input_tokens), output_tokens: Number(row.output_tokens),
+    ...(account.balance ? { cost_dt: usdToDt(Number(row.cost_usd)) } : {}),
+  })
+  c.header("Cache-Control", "no-store")
+  return c.json({
+    email: user.email,
+    email_verified: !user.unverified,
+    state: account.state,
+    label: account.label,
+    balance: account.balance && { dt: account.balance.balance_dt, usd: Number(account.balance.balance_usd_value.toFixed(4)) },
+    top_up_url: topUpUrl(),
+    usage: {
+      last_30_days: { requests: totals!.requests, ...entry(totals) },
+      recent: recent.map((row) => ({ at: new Date(row.created_at).toISOString(), ...entry(row) })),
+    },
+  })
+})
+
 /** Remember the model of a conversation. The answer is already billed or on its
  * way, so a failure here is logged and never reaches the customer. */
 async function pinConversation(key: string, target: RouteTarget): Promise<void> {
@@ -396,7 +429,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
   // Credit check — user access depends strictly on available credit balance
   // ---------------------------------------------------------------------------
 
-  const quota = await checkQuota(user.id, 0.0001)
+  const quota = await checkQuota(user.id, MIN_REQUEST_USD)
 
   if (!quota.allowed) {
     bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: quota.reason, requestId: reqId }))

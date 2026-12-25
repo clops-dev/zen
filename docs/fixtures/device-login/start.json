@@ -1,0 +1,12 @@
+{
+  "request": "POST /v1/auth/device/start",
+  "status": 200,
+  "body": {
+    "device_code": "Zk3vS0u8Qm1xR7tY2wE5aB9cD4fG6hJ0kL3nP8qT1sU",
+    "user_code": "BCDF-GHJK",
+    "verification_uri": "https://zencode.example.com/device",
+    "verification_uri_complete": "https://zencode.example.com/device?user_code=BCDF-GHJK",
+    "expires_in": 600,
+    "interval": 5
+  }
+}

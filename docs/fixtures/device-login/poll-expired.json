@@ -1,0 +1,9 @@
+{
+  "request": "GET /v1/auth/device/poll?device_code=<device_code>",
+  "status": 400,
+  "body": {
+    "error": "expired_token",
+    "status": "expired",
+    "message": "This login request has expired. Start again."
+  }
+}

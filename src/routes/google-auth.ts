@@ -4,9 +4,8 @@
  * Two endpoints:
  *   GET /auth/google          — builds the Google consent URL and redirects.
  *   GET /auth/google/callback — exchanges the code, upserts the user, issues
- *                               a session cookie, and handles device-code
- *                               approval if the original request carried one
- *                               (i.e. the user came from `zencode login`).
+ *                               a session cookie, and returns to the page that
+ *                               needed the login, such as the device consent page.
  *
  * Zero extra dependencies — uses node:crypto + native fetch.
  * The PKCE challenge/verifier pair + state nonce + ID token nonce prevent CSRF,
@@ -29,7 +28,8 @@ import { sql } from "../lib/db"
 import { issueSession, verifySession, SESSION_COOKIE, SESSION_COOKIE_OPTIONS, getSessionToken, setSessionCookie } from "../lib/session"
 import { env } from "../lib/env"
 import { log } from "../lib/logger"
-import { approveDeviceCode } from "./device-auth"
+import { userCodeOf } from "./device-auth"
+import { localPath } from "./account"
 import { addCredits, WELCOME_CREDITS_DT, WELCOME_DISPLAY_USD } from "../lib/credits"
 import { normalizeEmail, canonicalEmail } from "../lib/email"
 import { langOf } from "../lib/mailer"
@@ -60,6 +60,7 @@ export const STATE_COOKIE = "zen_oauth_state"
 export const VERIFIER_COOKIE = "zen_oauth_verifier"
 export const NONCE_COOKIE = "zen_oauth_nonce"
 export const DEVICE_CODE_COOKIE = "zen_oauth_device_code"
+export const NEXT_COOKIE = "zen_oauth_next"
 export const LINK_USER_COOKIE = "zen_oauth_link_user"
 
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -77,6 +78,7 @@ function clearTransientCookies(c: Context) {
   setCookie(c, NONCE_COOKIE, "", clearOpts)
   setCookie(c, DEVICE_CODE_COOKIE, "", clearOpts)
   setCookie(c, LINK_USER_COOKIE, "", clearOpts)
+  setCookie(c, NEXT_COOKIE, "", clearOpts)
 }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +126,8 @@ googleAuth.get("/google", async (c) => {
   setCookie(c, VERIFIER_COOKIE, verifier, cookieOpts)
   setCookie(c, NONCE_COOKIE, nonce, cookieOpts)
   if (deviceCode) setCookie(c, DEVICE_CODE_COOKIE, deviceCode, cookieOpts)
+  const next = localPath(c.req.query("redirect"), "")
+  if (next) setCookie(c, NEXT_COOKIE, next, cookieOpts)
   if (currentSession?.userId) setCookie(c, LINK_USER_COOKIE, currentSession.userId, cookieOpts)
 
   const params = new URLSearchParams({
@@ -182,6 +186,7 @@ googleAuth.get("/google/callback", async (c) => {
   const verifier = getCookie(c, VERIFIER_COOKIE)
   const storedNonce = getCookie(c, NONCE_COOKIE)
   const deviceCode = getCookie(c, DEVICE_CODE_COOKIE) ?? ""
+  const next = localPath(getCookie(c, NEXT_COOKIE), "/zencode/app/dashboard")
   const linkUserId = getCookie(c, LINK_USER_COOKIE) ?? ""
 
   // State, verifier, and nonce verification
@@ -383,19 +388,12 @@ googleAuth.get("/google/callback", async (c) => {
     return failClosed("db_error", err)
   }
 
-  // Handle device-code approval if present (CLI flow)
+  // A login that started in a terminal ends on the consent page. Approving it
+  // here would let anyone who sends a link collect the key of whoever opens it.
   if (deviceCode) {
-    try {
-      const approved = await approveDeviceCode(deviceCode, userId)
-      if (!approved) {
-        return c.redirect("/zencode/app/dashboard?error=device_code_expired", 303)
-      }
-      return c.redirect("/zencode/device-success", 303)
-    } catch (err) {
-      log.warn("google_oauth_device_approval_failed", { request_id: reqId, error: String(err) })
-      return c.redirect("/zencode/app/dashboard?error=device_approval_failed", 303)
-    }
+    const code = await userCodeOf(deviceCode).catch(() => null)
+    return c.redirect(code ? `/device?user_code=${encodeURIComponent(code)}` : "/device?error=expired", 303)
   }
 
-  return c.redirect("/zencode/app/dashboard", 303)
+  return c.redirect(next, 303)
 })

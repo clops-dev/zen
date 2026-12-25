@@ -1,0 +1,12 @@
+{
+  "request": "POST /v1/auth/device/start",
+  "status": 429,
+  "headers": {
+    "retry-after": "60"
+  },
+  "body": {
+    "error": "rate_limited",
+    "message": "Too many logins are waiting for approval. Finish one, or wait for them to expire.",
+    "retry_after": 60
+  }
+}

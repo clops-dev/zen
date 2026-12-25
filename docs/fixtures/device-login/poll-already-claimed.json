@@ -1,0 +1,9 @@
+{
+  "request": "GET /v1/auth/device/poll?device_code=<device_code>",
+  "status": 410,
+  "body": {
+    "error": "expired_token",
+    "status": "already_claimed",
+    "message": "Device code was already claimed"
+  }
+}

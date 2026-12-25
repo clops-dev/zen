@@ -1,0 +1,10 @@
+{
+  "request": "GET /v1/auth/device/poll?device_code=<device_code>",
+  "status": 400,
+  "body": {
+    "error": "slow_down",
+    "status": "slow_down",
+    "interval": 10,
+    "message": "Polling too fast. Wait 10 seconds between polls."
+  }
+}

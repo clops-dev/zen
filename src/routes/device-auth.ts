@@ -16,6 +16,7 @@
  * 3. CLI polls: GET /device/poll?device_code=...
  *    Enforces interval (with slow_down penalty for fast polling), rate limits,
  *    constant-time comparison, 10-minute expiration, and single-use claim.
+ *    The frozen contract is docs/device-login.md, with one fixture per answer.
  *    The API key is minted only at the instant of successful poll.
  */
 
@@ -39,6 +40,7 @@ export const deviceAuth = new Hono()
 
 export const DEVICE_CODE_TTL_MS = 10 * 60 * 1000 // 10 minutes
 export const DEFAULT_POLL_INTERVAL_SECONDS = 5
+export const MAX_POLL_INTERVAL_SECONDS = 30
 export const MAX_PENDING_PER_IP = 5
 export const MAX_FAILED_ATTEMPTS = 5
 export const POLL_RATE_LIMIT_MAX = 60 // max polls per minute per IP
@@ -71,7 +73,7 @@ deviceAuth.post("/device/start", async (c) => {
     const retrySec = Math.max(1, Math.ceil((rl.retryAfterMs ?? 1000) / 1000))
     c.header("Retry-After", String(retrySec))
     return c.json(
-      { error: "too_many_requests", message: "Too many device authorization requests from this IP.", retry_after: retrySec },
+      { error: "rate_limited", message: "Too many login attempts from this address.", retry_after: retrySec },
       429,
     )
   }
@@ -88,14 +90,8 @@ deviceAuth.post("/device/start", async (c) => {
       AND expires_at > now()
   `
   if (Number(countRow?.count ?? 0) >= MAX_PENDING_PER_IP) {
-    return c.json(
-      {
-        error: "too_many_pending_requests",
-        message:
-          "Too many pending device authorization requests. Please complete or wait for existing requests to expire.",
-      },
-      429,
-    )
+    c.header("Retry-After", "60")
+    return c.json({ error: "rate_limited", message: "Too many logins are waiting for approval. Finish one, or wait for them to expire.", retry_after: 60 }, 429)
   }
 
   // 2. Generate high-entropy device_code and short human user_code
@@ -118,6 +114,7 @@ deviceAuth.post("/device/start", async (c) => {
     device_code: deviceCode,
     user_code: formatUserCode(rawUserCode),
     verification_uri: verificationUri,
+    verification_uri_complete: `${verificationUri}?user_code=${encodeURIComponent(formatUserCode(rawUserCode))}`,
     expires_in: Math.floor(DEVICE_CODE_TTL_MS / 1000),
     interval: DEFAULT_POLL_INTERVAL_SECONDS,
   })
@@ -126,6 +123,10 @@ deviceAuth.post("/device/start", async (c) => {
 // ---------------------------------------------------------------------------
 // Step 3: GET/POST /device/poll (CLI polling)
 // ---------------------------------------------------------------------------
+/** Also for a code we do not know: expired requests are deleted after a while. */
+const EXPIRED = { error: "expired_token", status: "expired", message: "This login request has expired. Start again." }
+const DENIED = { error: "access_denied", status: "denied", message: "The login was refused in the browser." }
+
 const pollHandler = async (c: Context) => {
   const clientIp = getClientIp(c)
 
@@ -134,7 +135,7 @@ const pollHandler = async (c: Context) => {
   if (!pollDecision.allowed) {
     const retrySec = Math.max(1, Math.ceil((pollDecision.resetAt - Date.now()) / 1000))
     c.header("Retry-After", String(retrySec))
-    return c.json({ error: "rate_limit_exceeded", message: "Too many polling requests.", retry_after: retrySec }, 429)
+    return c.json({ error: "rate_limited", message: "Too many polling requests.", retry_after: retrySec }, 429)
   }
 
   // Accept device_code from query param or JSON body
@@ -152,14 +153,14 @@ const pollHandler = async (c: Context) => {
   `
 
   if (rows.length === 0) {
-    return c.json({ error: "not_found", status: "not_found" }, 404)
+    return c.json(EXPIRED, 400)
   }
 
   const row = rows[0]
 
   // Constant-time compare on device_code
   if (!constantTimeEqual(code, row.device_code)) {
-    return c.json({ error: "not_found", status: "not_found" }, 404)
+    return c.json(EXPIRED, 400)
   }
 
   const now = new Date()
@@ -169,7 +170,7 @@ const pollHandler = async (c: Context) => {
     if (row.status === "pending") {
       await sql`UPDATE device_auth_requests SET status = 'expired' WHERE device_code = ${code}`
     }
-    return c.json({ error: "expired_token", status: "expired", message: "Device code has expired" }, 400)
+    return c.json(EXPIRED, 400)
   }
 
   // 2. Check if already claimed (single-use)
@@ -180,44 +181,26 @@ const pollHandler = async (c: Context) => {
     )
   }
 
-  // 3. Enforce interval and slow_down
-  if (row.last_polled_at) {
-    const elapsedSeconds = (now.getTime() - new Date(row.last_polled_at).getTime()) / 1000
-    const requiredInterval = row.poll_interval || DEFAULT_POLL_INTERVAL_SECONDS
+  if (row.status === "denied") return c.json(DENIED, 400)
 
-    if (elapsedSeconds < requiredInterval - 0.5) {
-      const newInterval = requiredInterval + 5
-      await sql`
-        UPDATE device_auth_requests
-        SET poll_interval = ${newInterval},
-            last_polled_at = now(),
-            poll_count = poll_count + 1
-        WHERE device_code = ${code}
-      `
-      return c.json(
-        {
-          error: "slow_down",
-          status: "slow_down",
-          interval: newInterval,
-          message: `Polling too fast. Increase interval to ${newInterval} seconds.`,
-        },
-        400,
-      )
-    }
-  }
-
-  // 4. Pending authorization
+  // 3. Pending. Only a waiting client is slowed down: an answer that is ready is
+  // given at once. The interval grows by 5 seconds for each poll that came too
+  // early (RFC 8628 §3.5), up to a limit, so an impatient client still recovers.
   if (row.status === "pending") {
+    const interval = Number(row.poll_interval) || DEFAULT_POLL_INTERVAL_SECONDS
+    const elapsed = row.last_polled_at ? (now.getTime() - new Date(row.last_polled_at).getTime()) / 1000 : Infinity
+    const early = elapsed < interval - 0.5
+    const next = early ? Math.min(MAX_POLL_INTERVAL_SECONDS, interval + 5) : interval
     await sql`
       UPDATE device_auth_requests
-      SET last_polled_at = now(),
-          poll_count = poll_count + 1
+      SET poll_interval = ${next}, last_polled_at = now(), poll_count = poll_count + 1
       WHERE device_code = ${code}
     `
-    return c.json({ status: "pending", error: "authorization_pending" })
+    if (early) return c.json({ error: "slow_down", status: "slow_down", interval: next, message: `Polling too fast. Wait ${next} seconds between polls.` }, 400)
+    return c.json({ error: "authorization_pending", status: "pending", interval: next })
   }
 
-  // 5. Approved — atomically transition to claimed and mint API key in memory
+  // 4. Approved — atomically transition to claimed and mint API key in memory
   if (row.status === "approved") {
     const updated = await sql`
       UPDATE device_auth_requests
@@ -236,7 +219,7 @@ const pollHandler = async (c: Context) => {
     const userId = updated[0].user_id
     const activeUser = await getActiveUser(userId)
     if (!activeUser) {
-      return c.json({ error: "user_not_found", message: "User not found" }, 404)
+      return c.json(DENIED, 400)
     }
 
     // Mint long-lived API key at the moment of successful poll
@@ -286,47 +269,20 @@ export async function recordFailedUserCodeAttempt(rawCode: string): Promise<{ lo
   return { locked: Boolean(rows[0].locked) }
 }
 
-export async function approveDeviceByUserCode(rawCode: string, userId: string): Promise<boolean> {
-  const normalized = normalizeUserCode(rawCode)
+/** The user's answer on the consent page. One statement decides, so that an
+ * approval and a refusal cannot both succeed. */
+export async function answerDevice(rawCode: string, userId: string, answer: "approved" | "denied"): Promise<boolean> {
   const rows = await sql`
-    SELECT status, expires_at, locked
-    FROM device_auth_requests
-    WHERE user_code = ${normalized}
-  `
-  if (rows.length === 0) return false
-  const row = rows[0]
-  if (row.locked || row.status !== "pending" || new Date(row.expires_at) < new Date()) {
-    return false
-  }
-
-  await sql`
     UPDATE device_auth_requests
-    SET status = 'approved',
-        user_id = ${userId},
-        user_confirmed_at = now()
-    WHERE user_code = ${normalized}
+    SET status = ${answer}, user_id = ${userId}, user_confirmed_at = now()
+    WHERE user_code = ${normalizeUserCode(rawCode)} AND status = 'pending' AND NOT locked AND expires_at > now()
+    RETURNING device_code
   `
-  return true
+  return rows.length > 0
 }
 
-/** Legacy helper: maintained for test compatibility, but requires pending status */
-export async function approveDeviceCode(deviceCode: string, userId: string): Promise<boolean> {
-  const rows = await sql`
-    SELECT status, expires_at, locked
-    FROM device_auth_requests
-    WHERE device_code = ${deviceCode}
-  `
-  if (rows.length === 0) return false
-  if (rows[0].locked || rows[0].status !== "pending" || new Date(rows[0].expires_at) < new Date()) {
-    return false
-  }
-
-  await sql`
-    UPDATE device_auth_requests
-    SET status = 'approved',
-        user_id = ${userId},
-        user_confirmed_at = now()
-    WHERE device_code = ${deviceCode}
-  `
-  return true
+/** The code a person sees, for a device code. */
+export async function userCodeOf(deviceCode: string): Promise<string | null> {
+  const [row] = await sql`SELECT user_code FROM device_auth_requests WHERE device_code = ${deviceCode} AND status = 'pending'`
+  return row?.user_code ? formatUserCode(row.user_code) : null
 }

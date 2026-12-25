@@ -14,6 +14,7 @@ import {
 } from "../lib/session"
 import { generateApiKey } from "../lib/apikeys"
 import { requireSession } from "../middleware/session-auth"
+import { requireApiKey } from "../middleware/api-key"
 import { csrfProtection } from "../middleware/csrf"
 import { env } from "../lib/env"
 import { addCredits, WELCOME_CREDITS_DT, WELCOME_DISPLAY_USD } from "../lib/credits"
@@ -973,5 +974,25 @@ auth.post("/api-keys/:id/revoke", requireSession(), async (c) => {
     requestId: reqId,
   })
 
+  return c.json({ ok: true })
+})
+
+// ---------------------------------------------------------------------------
+// POST /logout-key  — a client revokes the key it is using
+// ---------------------------------------------------------------------------
+
+auth.post("/logout-key", requireApiKey(), async (c) => {
+  const user = c.var.apiUser
+  await withDbResilience(() => sql`UPDATE api_keys SET revoked = true WHERE id = ${user.keyId!} AND user_id = ${user.id}`)
+  await audit({
+    actorId: user.id,
+    actorEmail: user.email,
+    action: "api_key.revoke",
+    resource: "api_key",
+    resourceId: user.keyId,
+    ip: getClientIp(c),
+    requestId: getRequestId(c),
+    metadata: { by: "logout" },
+  })
   return c.json({ ok: true })
 })

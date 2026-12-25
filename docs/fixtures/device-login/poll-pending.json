@@ -1,0 +1,9 @@
+{
+  "request": "GET /v1/auth/device/poll?device_code=<device_code>",
+  "status": 200,
+  "body": {
+    "error": "authorization_pending",
+    "status": "pending",
+    "interval": 5
+  }
+}

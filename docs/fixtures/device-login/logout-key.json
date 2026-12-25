@@ -1,0 +1,7 @@
+{
+  "request": "POST /v1/auth/logout-key",
+  "status": 200,
+  "body": {
+    "ok": true
+  }
+}

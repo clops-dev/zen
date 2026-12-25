@@ -1,0 +1,9 @@
+{
+  "request": "GET /v1/auth/device/poll?device_code=<device_code>",
+  "status": 200,
+  "body": {
+    "status": "approved",
+    "api_key": "zen_exampleexampleexampleexample",
+    "email": "person@example.com"
+  }
+}

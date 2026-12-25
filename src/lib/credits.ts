@@ -458,6 +458,20 @@ export async function canSeeBalance(userId: string): Promise<boolean> {
   return Boolean(row?.can_see_balance)
 }
 
+/** Smallest balance, in USD, that still starts a request. */
+export const MIN_REQUEST_USD = 0.0001
+
+export type AccountState = "trial_active" | "trial_finished" | "active" | "out_of_credits"
+
+/** Someone who never paid is told "trial active" or "trial finished", never an
+ * amount: `balance` is null for them. */
+export async function accountState(userId: string): Promise<{ state: AccountState; label: string; balance: CreditBalance | null }> {
+  const [paid, balance] = await Promise.all([canSeeBalance(userId), getBalance(userId)])
+  const left = balance.balance_usd_value >= MIN_REQUEST_USD
+  if (!paid) return left ? { state: "trial_active", label: "Trial active", balance: null } : { state: "trial_finished", label: "Trial finished", balance: null }
+  return left ? { state: "active", label: "Active", balance } : { state: "out_of_credits", label: "Out of credits", balance }
+}
+
 export async function getUserBillingSummary(userId: string): Promise<UserBillingSummary> {
   const [purchasedRow] = await withDbResilience(() => sql`
     SELECT COALESCE(SUM(amount_dt), 0) AS total_dt

@@ -40,6 +40,7 @@ import {
   DT_PER_USD,
   getUserBillingSummary,
   canSeeBalance,
+  accountState,
 } from "../lib/credits"
 
 export const userApi = new Hono()
@@ -67,6 +68,9 @@ userApi.use("*", async (c, next) => {
   return next()
 })
 
+/** What someone who never paid sees in place of a balance. */
+const trial = async (userId: string) => ({ trial_status: (await accountState(userId)).label, trial_cta: "Add credits to continue" })
+
 // ---------------------------------------------------------------------------
 // GET /user-api/me
 // ---------------------------------------------------------------------------
@@ -80,6 +84,9 @@ userApi.get("/me", async (c) => {
       u.email,
       u.avatar_url,
       u.created_at,
+      u.email_verified,
+      u.verification_required,
+      u.password_hash IS NOT NULL AS has_password,
       (SELECT COUNT(*) FROM api_keys WHERE user_id = u.id AND revoked = false) AS active_key_count,
       (SELECT COUNT(*) FROM api_keys WHERE user_id = u.id) AS total_key_count
     FROM users u
@@ -91,8 +98,11 @@ userApi.get("/me", async (c) => {
 
   const billing = await getUserBillingSummary(userId)
   const visible = await canSeeBalance(userId)
+  const account = await accountState(userId)
 
   return c.json({
+    email_verified: Boolean(u.email_verified) || !u.verification_required, has_password: Boolean(u.has_password),
+    state: account.state,
     id: u.id, email: u.email, avatar_url: u.avatar_url ?? null, created_at: u.created_at,
     status: "active", active_key_count: Number(u.active_key_count ?? 0), total_key_count: Number(u.total_key_count ?? 0),
     ...(visible ? {
@@ -100,7 +110,7 @@ userApi.get("/me", async (c) => {
       total_usage_cost: billing.total_usage_cost, remaining_credits: billing.remaining_credits, remaining_credits_dt: billing.remaining_credits_dt,
       credit_balance_dt: billing.remaining_credits_dt, credit_balance_usd_value: billing.remaining_credits,
       has_credits: billing.remaining_credits > 0,
-    } : { trial_status: billing.total_usage_cost > 0 ? "Free trial used up" : "Free trial: active", trial_cta: "Add credits to continue" }),
+    } : await trial(userId)),
     total_requests: billing.total_requests, input_tokens: billing.input_tokens, output_tokens: billing.output_tokens, total_tokens: billing.total_tokens,
     ...(visible ? { has_purchased_credits: billing.has_purchased_credits } : { balance_visible: false }),
   })
@@ -110,7 +120,7 @@ userApi.get("/billing/summary", async (c) => {
   const { userId } = c.var.session
   const billing = await getUserBillingSummary(userId)
   if (await canSeeBalance(userId)) return c.json(billing)
-  return c.json({ userId, trial_status: billing.total_usage_cost > 0 ? "Free trial used up" : "Free trial: active", trial_cta: "Add credits to continue", total_requests: billing.total_requests, input_tokens: billing.input_tokens, output_tokens: billing.output_tokens, total_tokens: billing.total_tokens })
+  return c.json({ userId, ...(await trial(userId)), total_requests: billing.total_requests, input_tokens: billing.input_tokens, output_tokens: billing.output_tokens, total_tokens: billing.total_tokens })
 })
 
 // ---------------------------------------------------------------------------
@@ -428,7 +438,7 @@ userApi.post("/mfa/disable", async (c) => {
 
 userApi.get("/credits", async (c) => {
   const { userId } = c.var.session
-  if (!(await canSeeBalance(userId))) return c.json({ trial_status: "Free trial: active", trial_cta: "Add credits to continue" })
+  if (!(await canSeeBalance(userId))) return c.json(await trial(userId))
   const balance = await getBalance(userId)
   return c.json(balance)
 })
@@ -440,7 +450,7 @@ userApi.get("/credits", async (c) => {
 userApi.get("/credits/history", async (c) => {
   const { userId } = c.var.session
   const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 50)))
-  if (!(await canSeeBalance(userId))) return c.json({ trial_status: "Free trial: active", trial_cta: "Add credits to continue", transactions: [] })
+  if (!(await canSeeBalance(userId))) return c.json({ ...(await trial(userId)), transactions: [] })
   const txs = await getTransactionHistory(userId, limit)
   return c.json(txs)
 })
@@ -517,6 +527,6 @@ userApi.post("/credits/purchase", async (c) => {
       ...(visible ? { credits_added_usd: creditsAddedUsd, previous_balance_usd: prevBalanceUsd, new_balance_usd: prevBalanceUsd } : {}),
       status: "pending",
     },
-    billing: visible ? currentSummary : { trial_status: "Free trial: active", trial_cta: "Add credits to continue" },
+    billing: visible ? currentSummary : await trial(userId),
   }, 201)
 })

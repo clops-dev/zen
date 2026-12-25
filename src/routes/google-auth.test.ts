@@ -65,6 +65,8 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
       return found.map((s) => ({ status: s.status, tier: s.tier }))
     }
 
+    if (query.includes("from device_auth_requests")) return values[0] === "waiting-device" ? [{ user_code: "BCDFGHJK" }] : []
+
     // 3.5 SELECT ... FROM users u WHERE u.id = ? (getActiveUser)
     if (query.includes("from users") && query.includes("u.id = ?")) {
       const uid = values[0]
@@ -284,6 +286,19 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
       throw new Error(`Unhandled mock fetch URL: ${url}`)
     }
   }
+
+  // A link with a device code must not hand over a key by itself: it leads to
+  // the page where the person sees the terminal and decides.
+  test("attack: a login that carries a device code ends on the consent page", async () => {
+    for (const [device, target] of [["waiting-device", "/device?user_code=BCDF-GHJK"], ["gone", "/device?error=expired"]]) {
+      const claims = { sub: "google-device", email: "device@example.com", email_verified: true }
+      mockGoogleEndpoints({ idToken: createSignedGoogleIdToken({ ...claims, nonce: "n" }), userinfo: claims })
+      const res = await app.request(new Request("http://localhost:8787/auth/google/callback?code=c&state=s", {
+        headers: { Cookie: `${STATE_COOKIE}=s; ${VERIFIER_COOKIE}=v; ${NONCE_COOKIE}=n; ${DEVICE_CODE_COOKIE}=${device}` },
+      }))
+      expect(res.headers.get("location")).toBe(target!)
+    }
+  })
 
   // -------------------------------------------------------------------------
   // ATTACK TEST 1: email_verified=false for an admin's email -> no session

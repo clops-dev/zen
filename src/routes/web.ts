@@ -8,7 +8,7 @@ import { csrfProtection } from "../middleware/csrf"
 import { requireSession } from "../middleware/session-auth"
 import { layoutHtml, escape } from "../lib/html"
 import { generateApiKey } from "../lib/apikeys"
-import { approveDeviceByUserCode, getDeviceRequestByUserCode, recordFailedUserCodeAttempt } from "./device-auth"
+import { answerDevice, getDeviceRequestByUserCode, recordFailedUserCodeAttempt } from "./device-auth"
 import { formatUserCode, normalizeUserCode, coarseLocationForIp } from "../lib/device-code"
 export const web = new Hono()
 
@@ -100,7 +100,7 @@ web.get("/device", async (c) => {
   const activeUser = await getActiveUser(session.userId)
   if (!activeUser) return c.redirect("/login?error=login_required_for_device", 303)
 
-  let error = c.req.query("error") || ""
+  let error = c.req.query("error") ? "This code has expired or is not valid. Run `zencode login` again in your terminal." : ""
 
   // When a code is provided, look up the device request and show consent screen
   if (rawCode) {
@@ -108,9 +108,9 @@ web.get("/device", async (c) => {
     if (!req) {
       error = "Invalid device code. Please check your terminal and try again."
     } else if (req.locked) {
-      error = "This device authorization has been locked due to too many failed attempts. Run `zen login` again in your terminal."
+      error = "This device authorization has been locked due to too many failed attempts. Run `zencode login` again in your terminal."
     } else if (new Date(req.expires_at) < new Date() || req.status === "expired") {
-      error = "This device authorization request has expired. Run `zen login` again in your terminal."
+      error = "This device authorization request has expired. Run `zencode login` again in your terminal."
     } else if (req.status !== "pending") {
       error = "This device code is no longer pending or has already been used."
     } else {
@@ -161,9 +161,9 @@ web.get("/device", async (c) => {
           <form method="POST" action="/device/approve">
             <input type="hidden" name="user_code" value="${escape(req.user_code)}">
             <input type="hidden" name="csrf_token" value="${escape(csrfToken)}">
-            <button type="submit" class="primary" style="width:100%;margin-bottom:8px">Authorize Device</button>
+            <button type="submit" name="decision" value="approve" class="primary" style="width:100%;margin-bottom:8px">Authorize Device</button>
+            <button type="submit" name="decision" value="deny" style="width:100%">Refuse</button>
           </form>
-          <div class="switch"><a href="/dashboard" style="color:var(--muted)">Cancel</a></div>
         </div>
       </div>`
 
@@ -222,7 +222,8 @@ web.post("/device/approve", async (c) => {
   if (!activeUser) return c.redirect("/login?error=login_required_for_device", 303)
 
   const rawCode = String(body.user_code ?? "")
-  const ok = await approveDeviceByUserCode(rawCode, session.userId)
+  const refused = body.decision === "deny"
+  const ok = await answerDevice(rawCode, session.userId, refused ? "denied" : "approved")
   if (!ok) {
     await recordFailedUserCodeAttempt(rawCode)
     return c.redirect("/device?error=code_expired_or_invalid", 303)
@@ -232,12 +233,14 @@ web.post("/device/approve", async (c) => {
   <div class="center-wrap">
     <div class="center-card" style="text-align:center">
       <div class="brandmark" style="justify-content:center"><span class="mark">z</span>zen-gateway</div>
-      <h1 style="text-align:center;color:var(--accent)">✓ Device Authorized</h1>
-      <p class="muted" style="text-align:center;margin-top:12px">You have approved this device. You can now close this tab and return to your terminal.</p>
+      <h1 style="text-align:center;color:var(--accent)">${refused ? "Device refused" : "✓ Device Authorized"}</h1>
+      <p class="muted" style="text-align:center;margin-top:12px">${refused
+        ? "This device did not get access. You can close this tab."
+        : "You have approved this device. You can now close this tab and return to your terminal."}</p>
       <div style="margin-top:24px">
-        <a href="/dashboard" class="primary" style="display:inline-block;padding:8px 16px;border-radius:6px;background:var(--accent);color:#fff">Go to Dashboard</a>
+        <a href="/zencode/app/dashboard" class="primary" style="display:inline-block;padding:8px 16px;border-radius:6px;background:var(--accent);color:#fff">Go to Dashboard</a>
       </div>
     </div>
   </div>`
-  return c.html(layoutHtml("device authorized", "", successBody))
+  return c.html(layoutHtml(refused ? "device refused" : "device authorized", "", successBody))
 })

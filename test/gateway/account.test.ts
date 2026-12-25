@@ -20,7 +20,7 @@ describe("account pages", () => {
     setSql(db.sql)
     mail = startFakeMail()
     server = await startTestServer()
-    Object.assign(process.env, { RESEND_API_URL: mail.url, RESEND_API_KEY: "test-key", MAIL_FROM: "ZenCode <no-reply@example.com>", WEB_URL: server.url })
+    Object.assign(process.env, { RESEND_API_URL: mail.url, RESEND_API_KEY: "test-key", MAIL_FROM: "ZenCode <no-reply@example.com>", WEB_URL: server.url, HIBP_ENABLED: "false" })
     for (const name of ["log", "info", "warn", "error"] as const) {
       console[name] = (...args: unknown[]) => void logged.push(args.map(String).join(" "))
     }
@@ -28,7 +28,7 @@ describe("account pages", () => {
 
   afterAll(async () => {
     Object.assign(console, original)
-    for (const name of ["RESEND_API_URL", "RESEND_API_KEY", "MAIL_FROM", "WEB_URL"]) {
+    for (const name of ["RESEND_API_URL", "RESEND_API_KEY", "MAIL_FROM", "WEB_URL", "HIBP_ENABLED"]) {
       if (saved[name] === undefined) delete process.env[name]
       else process.env[name] = saved[name]
     }

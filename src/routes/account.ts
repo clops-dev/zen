@@ -151,7 +151,7 @@ function loginPage(c: Context, shown: Shown = {}) {
       ${passwordField(t.password, "current-password")}
       <button type="submit" class="primary">${escape(t.login)}</button>
     </form>
-    <div class="switch"><a href="/auth/google" class="accent">${escape(t.google)}</a></div>
+    <div class="switch"><a href="/auth/google${escape(carry)}" class="accent">${escape(t.google)}</a></div>
     <div class="switch"><a href="/forgot-password">${escape(t.forgot)}</a></div>
     <div class="switch">${escape(t.noAccount)} <a href="/signup${escape(carry)}" class="accent">${escape(t.signup)}</a></div>`, shown)
 }
@@ -208,6 +208,7 @@ account.post("/logout", async (c) => {
 function signupPage(c: Context, shown: Shown = {}) {
   const t = words(c)
   const target = localPath(shown.redirect ?? c.req.query("redirect"), "")
+  const carry = target ? `?redirect=${encodeURIComponent(target)}` : ""
   const terms = `<a href="/terms" class="accent" target="_blank" rel="noopener">${escape(t.termsLink)}</a>`
   return page(c, t.signup, `
     <p class="lead">${escape(t.signupLead)}</p>
@@ -218,8 +219,8 @@ function signupPage(c: Context, shown: Shown = {}) {
       <label style="font-size:13px;color:var(--muted)"><input type="checkbox" name="terms" value="${TERMS_VERSION}" required style="width:auto"> ${escape(t.terms)} ${terms}</label>
       <button type="submit" class="primary">${escape(t.signup)}</button>
     </form>
-    <div class="switch"><a href="/auth/google" class="accent">${escape(t.google)}</a><br>${escape(t.googleTerms)}</div>
-    <div class="switch">${escape(t.hasAccount)} <a href="/login" class="accent">${escape(t.login)}</a></div>`, shown)
+    <div class="switch"><a href="/auth/google${escape(carry)}" class="accent">${escape(t.google)}</a><br>${escape(t.googleTerms)}</div>
+    <div class="switch">${escape(t.hasAccount)} <a href="/login${escape(carry)}" class="accent">${escape(t.login)}</a></div>`, shown)
 }
 
 account.get("/signup", (c) => signupPage(c))

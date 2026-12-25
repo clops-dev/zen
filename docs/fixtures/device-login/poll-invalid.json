@@ -1,0 +1,8 @@
+{
+  "request": "GET /v1/auth/device/poll",
+  "status": 400,
+  "body": {
+    "error": "invalid_request",
+    "message": "Missing device_code"
+  }
+}

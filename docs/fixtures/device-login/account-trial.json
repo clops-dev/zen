@@ -1,0 +1,26 @@
+{
+  "request": "GET /v1/account",
+  "status": 200,
+  "body": {
+    "email": "person@example.com",
+    "email_verified": true,
+    "state": "trial_active",
+    "label": "Trial active",
+    "balance": null,
+    "top_up_url": "https://zencode.example.com/zencode/app/credits",
+    "usage": {
+      "last_30_days": {
+        "requests": 1,
+        "input_tokens": 10,
+        "output_tokens": 2
+      },
+      "recent": [
+        {
+          "at": "2026-12-25T10:00:00.000Z",
+          "input_tokens": 10,
+          "output_tokens": 2
+        }
+      ]
+    }
+  }
+}

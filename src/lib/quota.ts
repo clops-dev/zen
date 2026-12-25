@@ -1,6 +1,6 @@
 import { sql, withDbResilience } from "./db"
 import type { ComplexityTier } from "./db"
-import { getBalance } from "./credits"
+import { getBalance, MIN_REQUEST_USD } from "./credits"
 
 export interface QuotaStatus {
   allowed: boolean
@@ -20,7 +20,7 @@ export function monthStart(): Date {
  * Check if a user has sufficient credits to perform an AI request.
  * Subscriptions have been removed — access depends ONLY on available credit balance.
  */
-export async function checkQuota(userId: string, estimatedCostUsd = 0.0001): Promise<QuotaStatus> {
+export async function checkQuota(userId: string, estimatedCostUsd = MIN_REQUEST_USD): Promise<QuotaStatus> {
   const userRows = await withDbResilience(() => sql`
     SELECT credits_frozen, credits_freeze_reason FROM users WHERE id = ${userId} LIMIT 1
   `)
