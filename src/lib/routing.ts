@@ -442,6 +442,7 @@ export async function pickRoute(
   const largestSink: { value: number | null } = { value: null }
   const missingCaps = new Set<string>()
   let anyCapable = false
+  let anyFits = false
 
   const fits = (c: Candidate, isExcluded: boolean): boolean => {
     let fitsCapabilities = true
@@ -454,9 +455,10 @@ export async function pickRoute(
     }
 
     if (!fitsCapabilities) return false
-    if (isExcluded) return false
 
-    return candidateFitsContext(c, requirements.requiredTokens, largestSink)
+    const roomy = candidateFitsContext(c, requirements.requiredTokens, largestSink)
+    if (roomy) anyFits = true
+    return roomy && !isExcluded
   }
 
   // 1. P3.1: Check pinned model first if conversation has affinity
@@ -562,7 +564,9 @@ export async function pickRoute(
     throw new UnsupportedCapabilityError(['tools'], effectiveStartTier)
   }
 
-  if (requirements.requiredTokens !== undefined && largestSink.value !== null) {
+  // Only when no model could ever hold the request. A model that fits but was
+  // already tried is an upstream failure, not a conversation that is too long.
+  if (requirements.requiredTokens !== undefined && largestSink.value !== null && !anyFits) {
     throw new ContextWindowExceededError(requirements.requiredTokens, largestSink.value, effectiveStartTier)
   }
   return null

@@ -1607,8 +1607,11 @@ export function callStreaming(
   // failure as no_output. We also swallow the rejection globally to prevent
   // Bun's unhandled-rejection noise — the captured one is the source of truth.
   let sdkRejection: unknown = undefined
-  if ((result as any).response) {
-    Promise.resolve((result as any).response).then(
+  // A getter: each access derives a new promise, so read it exactly once or the
+  // extra one rejects unhandled on every upstream failure.
+  const upstream = (result as any).response
+  if (upstream) {
+    Promise.resolve(upstream).then(
       (res: any) => {
         if (!sdkRejection && res && typeof res === "object") {
           const status = typeof res.statusCode === "number" ? res.statusCode : (typeof res.status === "number" ? res.status : undefined)
