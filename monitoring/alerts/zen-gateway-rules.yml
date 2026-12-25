@@ -4,6 +4,15 @@
 groups:
   - name: zen_gateway_alerts
     rules:
+      - alert: GatewayDown
+        expr: up{job="zen-gateway"} == 0 or absent(up{job="zen-gateway"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The gateway does not answer"
+          description: "Prometheus could not read /metrics for 2 minutes. Name the scrape job zen-gateway."
+
       - alert: GatewayHighOverhead
         expr: histogram_quantile(0.95, sum(rate(zen_gateway_overhead_ms_bucket[5m])) by (le)) > 80
         for: 5m
@@ -41,10 +50,10 @@ groups:
           description: "High failover rate indicates upstream instability or rate limits."
 
       - alert: HighHourlySpend
-        expr: sum(rate(zen_cost_usd_total[1h])) * 3600 > 50
+        expr: sum(rate(zen_cost_usd_total[1h])) * 3600 > 5
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Gateway hourly spend exceeds $50"
+          summary: "Gateway hourly spend exceeds $5"
           description: "Hourly spend rate is ${{ $value }}."

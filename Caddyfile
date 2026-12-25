@@ -1,0 +1,36 @@
+# HTTPS in front of the gateway. Caddy gets and renews the certificate by itself.
+# There is no access log on purpose: addresses in it could hold tokens from
+# emails. The gateway logs every request without its query string.
+
+{$SITE_ADDRESS} {
+	# Reachable from inside the server only.
+	respond /metrics 404
+
+	# A little more than the gateway accepts, so that the gateway answers first
+	# with its own JSON error.
+	request_body {
+		max_size 30MB
+	}
+
+	@static path /zencode/assets/* /admin2/assets/*
+	encode @static zstd gzip
+
+	reverse_proxy {$UPSTREAM:gateway:8787} {
+		# Send every piece of an answer at once. No timeout here: the gateway
+		# ends a silent or endless stream itself.
+		flush_interval -1
+		# While the gateway restarts, hold new requests instead of failing them.
+		lb_try_duration 20s
+		lb_try_interval 250ms
+	}
+
+	handle_errors 413 {
+		header Content-Type application/json
+		respond `{"error":{"message":"The request is too large. Send fewer or smaller images.","type":"invalid_request_error","code":"request_too_large"}}` 413
+	}
+	handle_errors 502 503 504 {
+		header Retry-After 10
+		header Content-Type application/json
+		respond `{"error":{"message":"The service is restarting. Try again in a few seconds.","type":"server_error","code":"upstream_unavailable"}}` 503
+	}
+}

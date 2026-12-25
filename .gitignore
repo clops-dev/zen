@@ -72,3 +72,7 @@ check_models.ts
 
 # Bench results
 bench-results*.json
+
+# Database backups
+backups/
+*.dump

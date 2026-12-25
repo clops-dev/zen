@@ -1,5 +1,7 @@
 # zen-gateway
 
+> To put it in service: [docs/release-runbook.md](docs/release-runbook.md). The sections below are for development on your own computer.
+
 A standalone AI gateway: web login for your users, an admin dashboard to add
 any OpenAI-compatible provider (OpenRouter, Groq, local Ollama, or anything
 listed on [models.dev](https://models.dev)), complexity-based model routing
@@ -27,9 +29,9 @@ Fill in `.env`:
   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
   ```
 - `ADMIN_EMAIL` / `ADMIN_PASSWORD` — your admin login. Created automatically
-  on first boot if no admin exists yet. Change the password via Postgres
-  directly if you ever need to reset it (there's no "forgot password" flow
-  in v1 — this is a single-operator tool, not a public SaaS yet).
+  on first boot. The password from the settings is applied at every start.
+- Every other variable is optional in development. Emails need `RESEND_API_KEY`
+  and `MAIL_FROM`.
 
 No RSA keys, no separate JWT setup — this uses signed session cookies for the
 web dashboard and simple API keys for machine access, both only needing
@@ -43,9 +45,7 @@ bun run start
 
 First boot output should look like:
 ```
-[migrate] applied 1 migration(s): 001_init.sql
-[bootstrap] created admin account: you@example.com
-[bootstrap] log in at /login with the ADMIN_EMAIL/ADMIN_PASSWORD from your .env
+[migrate] applied migrations in order
 zen-gateway listening on :8787
 ```
 
@@ -73,7 +73,7 @@ zen-gateway listening on :8787
 ## 5. Create a real user and test
 
 1. Open `http://localhost:8787/signup`, create a normal (non-admin) account.
-2. Log into `/dashboard`, click **Create API key**, copy it — shown once.
+2. Log into `/zencode`, open **API keys**, create one, copy it — shown once.
 3. Test the gateway directly:
    ```bash
    curl -X POST http://localhost:8787/v1/chat/completions \

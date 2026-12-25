@@ -116,8 +116,8 @@ services:
         required: false
 
     ports:
-      # Expose port 8787 for incoming LAN / port-forwarded traffic.
-      - "8787:8787"
+      # This computer only. In production, docker-compose.prod.yml puts HTTPS in front.
+      - "127.0.0.1:8787:8787"
     networks:
       - zen-net
 

@@ -1,5 +1,7 @@
 # Zen Gateway — Multi-Instance Deployment & Operations Guide
 
+> Version 1.0 runs on one server: follow [release-runbook.md](release-runbook.md). This guide is for a later step with several servers.
+
 This guide details setting up, operating, testing, and rolling out **Zen Gateway** across multiple independent virtual machines behind HAProxy.
 
 ---
