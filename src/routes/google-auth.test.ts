@@ -193,6 +193,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
     ;(env as any).GOOGLE_CLIENT_SECRET = expectedClientSecret
     ;(env as any).GOOGLE_CALLBACK_URL = expectedCallbackUrl
 
+    mockSql.begin = (run: (tx: any) => Promise<unknown>) => run(mockSql)
     setSql(mockSql)
 
     ;(globalThis as any).fetch = async (input: RequestInfo | URL, init?: RequestInit) => {

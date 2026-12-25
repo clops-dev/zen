@@ -120,6 +120,7 @@ web.post("/signup", async (c) => {
   `
   await addCredits(newUser.id, WELCOME_CREDITS_DT, "admin_grant", "completed", {
     adminNote: `Welcome bonus: ${WELCOME_CREDITS_DT} DT granted on signup (displays as $${WELCOME_DISPLAY_USD} to user)`,
+    idempotencyKey: `welcome:${newUser.id}`,
   })
 
   const session = await issueSession(newUser.id, "user")

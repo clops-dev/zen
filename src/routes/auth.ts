@@ -356,6 +356,7 @@ auth.post("/verify-email", async (c) => {
     if (grantOk && !canonicalAlreadyGranted && !emailTombstone && !deviceTombstone) {
       await addCredits(userId, WELCOME_CREDITS_DT, "admin_grant", "completed", {
         adminNote: `Welcome bonus: ${WELCOME_CREDITS_DT} DT granted after email verification`,
+        idempotencyKey: `welcome:${userId}`,
       })
       await recordWelcomeGrant(userId, normalizedCanonical, ip)
       // Record tombstones so future re-registration cannot re-qualify

@@ -351,6 +351,7 @@ googleAuth.get("/google/callback", async (c) => {
         if (grantOk && !canonicalDup && !emailTombstone && !deviceTombstone) {
           await addCredits(userId, WELCOME_CREDITS_DT, "admin_grant", "completed", {
             adminNote: `Welcome bonus: ${WELCOME_CREDITS_DT} DT granted on Google signup (email_verified=true)`,
+            idempotencyKey: `welcome:${userId}`,
           })
           await recordWelcomeGrant(userId, canonical, clientIp)
           // Record tombstones so future re-registration cannot re-qualify

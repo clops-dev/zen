@@ -129,6 +129,9 @@ export async function addCredits(
     adminNote?: string
     paymentRef?: string
     createdBy?: string
+    /** Two calls with the same key credit once. Defaults to a key per call,
+     * which makes the internal retries safe. */
+    idempotencyKey?: string
   },
 ): Promise<AddCreditsResult> {
   if (amountDt <= 0) throw new Error("amountDt must be positive")
@@ -138,41 +141,37 @@ export async function addCredits(
   const payRef = options?.paymentRef ?? null
   const createdBy = options?.createdBy ?? null
 
-  // Ensure the user_credits row exists
-  await withDbResilience(() => sql`
-    INSERT INTO user_credits (user_id, balance_dt)
-    VALUES (${userId}, 0)
-    ON CONFLICT (user_id) DO NOTHING
-  `)
+  const key = options?.idempotencyKey ?? crypto.randomUUID()
 
-  // Insert ledger row
-  const [txRow] = await withDbResilience(() => sql`
-    INSERT INTO credit_transactions
-      (user_id, amount_dt, type, status, payment_ref, admin_note, created_by)
-    VALUES
-      (${userId}, ${safeDt}, ${type}, ${status}, ${payRef}, ${note}, ${createdBy})
-    RETURNING id
-  `)
-
-  // Increment balance (only for completed transactions)
-  let newBalance = 0
-  if (status === "completed") {
-    const [balRow] = await withDbResilience(() => sql`
-      UPDATE user_credits
-      SET balance_dt = balance_dt + ${safeDt},
-          updated_at = now()
-      WHERE user_id = ${userId}
-      RETURNING balance_dt
-    `)
-    newBalance = Number(balRow.balance_dt)
-  } else {
-    const [balRow] = await withDbResilience(() => sql`
-      SELECT balance_dt FROM user_credits WHERE user_id = ${userId}
-    `)
-    newBalance = balRow ? Number(balRow.balance_dt) : 0
-  }
-
-  return { ok: true, new_balance_dt: newBalance, transaction_id: txRow.id }
+  // One transaction: the ledger row and the balance change together or not at
+  // all. The key makes a retry safe when the answer to a commit was lost.
+  return withDbResilience(() => sql.begin(async (tx) => {
+    await tx`
+      INSERT INTO user_credits (user_id, balance_dt)
+      VALUES (${userId}, 0)
+      ON CONFLICT (user_id) DO NOTHING
+    `
+    const [created] = await tx`
+      INSERT INTO credit_transactions
+        (user_id, amount_dt, type, status, payment_ref, admin_note, created_by, idempotency_key)
+      VALUES
+        (${userId}, ${safeDt}, ${type}, ${status}, ${payRef}, ${note}, ${createdBy}, ${key})
+      ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+      RETURNING id
+    `
+    if (created && status === "completed") {
+      await tx`
+        UPDATE user_credits SET balance_dt = balance_dt + ${safeDt}, updated_at = now()
+        WHERE user_id = ${userId}
+      `
+    }
+    const [row] = created
+      ? [created]
+      : await tx`SELECT id FROM credit_transactions WHERE idempotency_key = ${key} AND user_id = ${userId}`
+    if (!row) throw new Error("Idempotency key already used for another user")
+    const [credits] = await tx`SELECT balance_dt FROM user_credits WHERE user_id = ${userId}`
+    return { ok: true, new_balance_dt: Number(credits?.balance_dt ?? 0), transaction_id: row.id }
+  }))
 }
 
 // ---------------------------------------------------------------------------
@@ -355,20 +354,20 @@ export async function getPendingPaymentDemands() {
     created_at: r.created_at,
   }))
 }
+
 async function notPending(db: any, transactionId: string): Promise<Error> {
   const [row] = await db`SELECT status FROM credit_transactions WHERE id = ${transactionId}`
   return new Error(row ? `Transaction is already ${row.status}` : "Transaction not found")
 }
-
 
 export async function confirmPaymentDemand(
   transactionId: string,
   adminUserId: string,
   note?: string,
 ) {
+  return await sql.begin(async (tx) => {
     const suffix = note ? `Confirmed by admin: ${note}` : null
     // The condition on 'pending' is what makes confirm and reject exclusive.
-  return await sql.begin(async (tx) => {
     const [txRow] = await tx`
       UPDATE credit_transactions
       SET status = 'completed',
@@ -376,11 +375,11 @@ export async function confirmPaymentDemand(
           created_by = ${adminUserId}
       WHERE id = ${transactionId} AND status = 'pending'
       RETURNING user_id, amount_dt
+    `
     if (!txRow) throw await notPending(tx, transactionId)
 
     const amountDt = Number(txRow.amount_dt)
     const userId = txRow.user_id
-    `
 
     // Ensure balance row exists
     await tx`
@@ -421,8 +420,8 @@ export async function rejectPaymentDemand(
         created_by = ${adminUserId}
     WHERE id = ${transactionId} AND status = 'pending'
     RETURNING id
-  if (!txRow) throw await notPending(sql, transactionId)
   `)
+  if (!txRow) throw await notPending(sql, transactionId)
 
   return { ok: true, transaction_id: transactionId, status: "failed" }
 }
