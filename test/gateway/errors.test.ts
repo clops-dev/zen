@@ -179,6 +179,40 @@ describe("error contract", () => {
     }
   })
 
+  test("G-23: images fit, larger bodies are refused before they are read", async () => {
+    const user = await db.seedUser()
+    const image = (bytes: number) => ({
+      messages: [{ role: "user", content: [{ type: "text", text: "what is this" }, { type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(bytes)}` } }] }],
+    })
+    expect((await chat(user.rawApiKey, false, image(5 * 1024 * 1024))).status).not.toBe(413)
+    const error = await check(await chat(user.rawApiKey, false, image(26 * 1024 * 1024)), 413, "request_too_large")
+    expect(error.limit_bytes).toBe(25 * 1024 * 1024)
+    const login = await fetch(server.url + "/v1/auth/login", { method: "POST", body: "x".repeat(2 * 1024 * 1024) })
+    expect(login.status).toBe(413)
+    // Without a Content-Length the size is counted while reading.
+    const body = new ReadableStream({ start(ctrl) { for (let i = 0; i < 30; i++) ctrl.enqueue(new Uint8Array(1024 * 1024)); ctrl.close() } })
+    const res = await fetch(server.url + "/v1/chat/completions", { method: "POST", headers: bearerHeader(user.rawApiKey), body, duplex: "half", keepalive: false } as RequestInit)
+    expect(res.status).toBe(413)
+  })
+
+  test("G-23: metrics need the token", async () => {
+    const saved = process.env.METRICS_BEARER_TOKEN
+    const get = (token?: string) => fetch(server.url + "/metrics", { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    try {
+      delete process.env.METRICS_BEARER_TOKEN
+      expect((await get("undefined")).status).toBe(404)
+      process.env.METRICS_BEARER_TOKEN = "metrics-token"
+      expect((await get()).status).toBe(401)
+      expect((await get("wrong")).status).toBe(401)
+      const ok = await get("metrics-token")
+      expect(ok.status).toBe(200)
+      expect(await ok.text()).toContain("# TYPE")
+    } finally {
+      if (saved === undefined) delete process.env.METRICS_BEARER_TOKEN
+      else process.env.METRICS_BEARER_TOKEN = saved
+    }
+  })
+
   test("a stream may last longer than the request deadline", async () => {
     const user = await db.seedUser()
     const saved = process.env.REQUEST_DEADLINE_MS

@@ -1,4 +1,5 @@
 import { Hono } from "hono"
+import { bodyLimit } from "hono/body-limit"
 import { auth } from "./routes/auth"
 import { deviceAuth } from "./routes/device-auth"
 import { gateway } from "./routes/gateway"
@@ -11,6 +12,7 @@ import { requestId } from "./middleware/request-id"
 import { securityHeaders } from "./middleware/security-headers"
 import { readyz } from "./lib/readiness"
 import { log } from "./lib/logger"
+import { constantTimeEqual } from "./lib/device-code"
 import { apiError } from "./lib/api-error"
 import { renderMetrics } from "./lib/metrics"
 import { CREDIT_PACKAGES, DT_PER_USD } from "./lib/credits"
@@ -28,6 +30,16 @@ const isProd = (process.env.NODE_ENV ?? "development") === "production"
 // stamp the same correlation id. Mount it before the routes (which don't
 // add it themselves).
 app.use("*", requestId())
+
+// Agent requests carry whole files and base64 images; nothing else needs more
+// than a form. The proxy must allow at least MAX_CHAT_BODY_BYTES.
+const maxChatBody = Number(process.env.MAX_CHAT_BODY_BYTES) || 25 * 1024 * 1024
+const MAX_BODY = 1024 * 1024
+const limits = [maxChatBody, MAX_BODY].map((maxSize) => bodyLimit({
+  maxSize,
+  onError: (c) => apiError(c, 413, "request_too_large", `The request is larger than ${Math.floor(maxSize / 1024 / 1024)} MB. Send fewer or smaller images.`, { limit_bytes: maxSize }),
+}))
+app.use("*", (c, next) => limits[c.req.path === "/v1/chat/completions" ? 0 : 1]!(c, next))
 
 // Security headers on all responses (CSP, X-Content-Type-Options, X-Frame-Options, HSTS)
 app.use("*", securityHeaders())
@@ -96,8 +108,7 @@ app.get("/metrics", (c) => {
     // non-existent path and doesn't reveal that metrics collection is running.
     return c.text("not found", 404)
   }
-  const auth = c.req.header("Authorization")
-  if (!auth || auth !== `Bearer ${token}`) {
+  if (!constantTimeEqual(c.req.header("Authorization") ?? "", `Bearer ${token}`)) {
     return c.text("unauthorized", 401)
   }
   return new Response(renderMetrics(), {
