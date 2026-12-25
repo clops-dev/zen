@@ -36,6 +36,8 @@ import { recordRequestMetrics, recordStageMs } from "../lib/metrics"
 import { getActiveUserDetailed } from "../lib/active-user"
 import { getClientIp } from "../lib/client-ip"
 import { reevaluateDeviceSignal } from "../lib/abuse-signals"
+import { apiError, outOfCredits } from "../lib/api-error"
+import { siteUrl } from "../lib/mailer"
 
 export const gateway = new Hono()
 
@@ -53,8 +55,6 @@ const chatCompletionsSchema = z.object({
   tools: z.array(z.any()).optional(),
   tool_choice: z.any().optional(),
 })
-
-const OUT_OF_CREDITS = "Free trial finished. Add credits to continue"
 
 // P3.10: Configurable fallback attempts per request before failing (default: 4)
 const MAX_FALLBACK_ATTEMPTS = env.MAX_FALLBACK_ATTEMPTS
@@ -144,16 +144,10 @@ function logMessageDiagnostics(messages: any[], reason: string) {
   }
 }
 
-/** Map a break_loop classification to the HTTP status the client should
- * see. We mirror the provider's status when it's a sensible client error
- * (400, 422, 410, 451) so the client can interpret it; we synthesize 400
- * for `unsupported` / `other_client_error` (no provider status to mirror)
- * and fall back to 400 for anything else. Never 5xx — that would be
- * misleading for a request that was wrong on the client side. */
-function breakLoopStatus(c: ReturnType<typeof classifyProviderError>): number {
-  if (!c.statusCode) return 400
-  if (c.statusCode >= 400 && c.statusCode < 500) return c.statusCode
-  return 400
+/** Status for a request the provider rejected. Only 422 is mirrored: other
+ * statuses (402, 413 ...) mean something else in our own contract. */
+function breakLoopStatus(c: ReturnType<typeof classifyProviderError>): 400 | 422 {
+  return c.statusCode === 422 ? 422 : 400
 }
 
 /** Short hint string for the dashboard / client when ALL candidates
@@ -352,12 +346,6 @@ function freeStreamSlot(held: Held): void {
   if (id) releaseStreamSlot(held.userId, id).catch((err) => console.error("[gateway] stream slot release failed:", err))
 }
 
-/** Same body for JSON and SSE clients, as the other gateway refusals. */
-function refuse(c: Context, stream: boolean, status: 402 | 429, error: Record<string, unknown>, headers: Record<string, string> = {}) {
-  if (!stream) return c.json({ error }, status, headers)
-  return new Response(`data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`, { status, headers: { ...SSE_HEADERS, ...headers } })
-}
-
 gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, gatewayRateLimitIpRpm(), true), async (c) => {
   const held: Held = { userId: c.var.apiUser.id }
   // One place gives back what was taken, on every path including a throw.
@@ -375,13 +363,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
   const user = c.var.apiUser
   const activeUserLookup = await getActiveUserDetailed(user.id)
   if (activeUserLookup.error || !activeUserLookup.user) {
-    return c.json({
-      error: {
-        message: "Unable to verify account. Please retry shortly.",
-        type: "server_error",
-        code: "account_unavailable",
-      }
-    }, 503)
+    return apiError(c, 503, "account_unavailable", "Your account could not be checked. Please retry shortly.", { retryAfter: 5 })
   }
   const activeUser = activeUserLookup.user
   const reqId = c.get("requestId") ?? c.req.header("x-request-id") ?? `req-${Date.now()}`
@@ -390,26 +372,18 @@ async function complete(c: Context, held: Held): Promise<Response> {
   const body = await c.req.json().catch(() => null)
   const parsed = chatCompletionsSchema.safeParse(body)
   if (!parsed.success) {
-    return c.json({
-      error: {
-        message: "invalid payload",
-        type: "invalid_request_error",
-        code: "invalid_payload",
-        details: parsed.error.flatten(),
-      }
-    }, 400)
+    return apiError(c, 400, "invalid_payload", "The request body is not a valid chat completion request.", { details: parsed.error.flatten() })
+  }
+  if (user.unverified) {
+    return apiError(c, 403, "email_not_verified", "Confirm your email address to start using ZenCode. Open the link we sent you, or ask for a new one.", {
+      verify_url: `${siteUrl()}/verify-email`,
+    })
   }
   const { messages, stream, max_tokens, temperature, tools, tool_choice } = parsed.data
   const maxOutputTokens = max_tokens ?? 16384
 
   if (activeUser.role !== "admin" && !(await isCustomerModel(parsed.data.model))) {
-    return c.json({
-      error: {
-        message: `Model ${JSON.stringify(parsed.data.model)} does not exist. Use zen/auto or another zen/ model.`,
-        type: "invalid_request_error",
-        code: "model_not_found",
-      }
-    }, 404)
+    return apiError(c, 404, "model_not_found", `Model ${JSON.stringify(parsed.data.model)} does not exist. Use zen/auto or another zen/ model.`)
   }
 
   // ---------------------------------------------------------------------------
@@ -426,14 +400,10 @@ async function complete(c: Context, held: Held): Promise<Response> {
 
   if (!quota.allowed) {
     bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: quota.reason, requestId: reqId }))
-    const code = quota.reason === "credits_frozen" ? "credits_frozen" : "insufficient_credits"
-    return refuse(c, stream, 402, {
-      message: code === "credits_frozen"
-        ? "Account credits are frozen due to security verification. Please contact support."
-        : OUT_OF_CREDITS,
-      type: code,
-      code,
-    })
+    if (quota.reason === "credits_frozen") {
+      return apiError(c, 403, "credits_frozen", "Your credits are frozen for a security check. Please contact support.")
+    }
+    return outOfCredits(c, user.id)
   }
 
   const isAgent = isAgentRequest(messages as any, tools)
@@ -551,27 +521,13 @@ async function complete(c: Context, held: Held): Promise<Response> {
     )
     if (!tokenDecision.allowed) {
       const retryAfterSec = Math.max(1, Math.ceil((tokenDecision.resetAt - Date.now()) / 1000))
-      const errorBody = {
-        error: {
-          message: `Estimated token budget exceeded for this minute (${tokenDecision.count}/${tokenLimit}). Retry after ${retryAfterSec}s.`,
-          type: "rate_limit_exceeded",
-          code: "token_rate_limit_exceeded",
-          limit_reason: "tokens_per_minute",
-          retry_after: retryAfterSec,
-        },
-      }
       bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "token_rate_limit_exceeded", requestId: reqId }))
-      c.header("Retry-After", String(retryAfterSec))
       c.header("X-RateLimit-Limit-Tokens", String(tokenLimit))
       c.header("X-RateLimit-Remaining-Tokens", "0")
       c.header("X-RateLimit-Reset-Tokens", String(Math.floor(tokenDecision.resetAt / 1000)))
-      if (stream) {
-        return new Response(`data: ${JSON.stringify(errorBody)}\n\ndata: [DONE]\n\n`, {
-          status: 429,
-          headers: { ...SSE_HEADERS, "Retry-After": String(retryAfterSec) },
-        })
-      }
-      return c.json(errorBody, 429)
+      return apiError(c, 429, "rate_limited", `Too many tokens this minute (${tokenDecision.count}/${tokenLimit}). Retry after ${retryAfterSec}s.`, {
+        retryAfter: retryAfterSec, limit_reason: "tokens_per_minute",
+      })
     }
   }
 
@@ -590,13 +546,10 @@ async function complete(c: Context, held: Held): Promise<Response> {
   const refuseHold = (reason: "insufficient" | "busy") => {
     const busy = reason === "busy"
     bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: busy ? "credits_reserved" : "insufficient_credits", requestId: reqId }))
-    if (!busy) return refuse(c, stream, 402, { message: OUT_OF_CREDITS, type: "insufficient_credits", code: "insufficient_credits" })
-    return refuse(c, stream, 429, {
-      message: "Your other requests are still running and hold the rest of your credits. Retry in a few seconds.",
-      type: "rate_limit_exceeded",
-      code: "credits_reserved",
-      retry_after: 2,
-    }, { "Retry-After": "2" })
+    if (!busy) return outOfCredits(c, user.id)
+    return apiError(c, 429, "rate_limited", "Your other requests are still running and hold the rest of your credits. Retry in a few seconds.", {
+      retryAfter: 2, limit_reason: "credits_reserved",
+    })
   }
 
   /** Real usage when the upstream reported it, an estimate otherwise. */
@@ -607,6 +560,73 @@ async function complete(c: Context, held: Held): Promise<Response> {
       outputTokens,
       estimated: !(reported.inputTokens > 0) || reported.outputTokens !== outputTokens,
     }
+  }
+
+  /** The request itself cannot be served, whatever the state of the providers. */
+  const refuseRequest = (err: unknown): Response => {
+    if (err instanceof ContextWindowExceededError) {
+      bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `context_window_exceeded: required=${err.requiredTokens}, largest=${err.largestAvailable}`, requestId: reqId }))
+      return apiError(c, 413, "context_length_exceeded", err.message, {
+        required_tokens: err.requiredTokens,
+        largest_context_window: err.largestAvailable,
+        suggested_action: "compact_context_or_summarize",
+        tier: err.tier,
+      })
+    }
+    if (err instanceof ExplicitModelCapabilityError || err instanceof UnsupportedCapabilityError) {
+      const model = err instanceof ExplicitModelCapabilityError ? err.requestedModel : undefined
+      bg(recordRequest({ userId: user.id, ip, modelLabel: model ?? "n/a", status: "rejected", rejectReason: `unsupported_capability: ${err.missingCapabilities.join(",")}`, requestId: reqId }))
+      return apiError(c, 400, "unsupported_capability", err.message, {
+        missing_capabilities: err.missingCapabilities, ...(model ? { requested_model: model } : {}),
+      })
+    }
+    throw err
+  }
+
+  /** No candidate produced an answer. */
+  const failed = (): Response => {
+    const last = lastErr ? classifyProviderError(lastErr) : null
+    const reason = breakLoopErr
+      ? `non_retryable: ${failureReason(breakLoopErr)}`
+      : failoverChain.some((item) => item.kind === "deadline_exceeded") ? "gateway_deadline_exceeded" : "all_fallback_attempts_failed"
+    bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: reason, requestId: reqId }))
+    logStructuredRequest({
+      requestId: reqId,
+      userId: user.id,
+      tier: complexity.tier,
+      model: "n/a",
+      attemptCount: tried.size,
+      totalLatencyMs: Date.now() - started,
+      overheadMs: Math.round(performance.now() - reqStart),
+      tokens: { input: 0, output: 0, cached: 0 },
+      costUsd: 0,
+      cancelled: false,
+      failoverChain,
+      status: breakLoopErr ? "rejected" : "failure",
+      errorReason: reason,
+      stream,
+    })
+
+    // Which provider failed, and how, is for administrators.
+    const detail = activeUser.role === "admin"
+      ? { failover_chain: failoverChain, ...(last ? { hint: hintForClassification(last), last_failure: { kind: last.kind, action: last.action, statusCode: last.statusCode ?? null } } : {}) }
+      : {}
+    if (breakLoopErr) {
+      const kind = classifyProviderError(breakLoopErr).kind
+      if (kind === "context_length_exceeded") {
+        return apiError(c, 413, "context_length_exceeded", "This conversation is too long for the model. Compact or summarize it.", {
+          suggested_action: "compact_context_or_summarize", ...detail,
+        })
+      }
+      return apiError(c, breakLoopStatus(classifyProviderError(breakLoopErr)), "upstream_rejected_request",
+        kind === "unsupported"
+          ? "The request uses a feature the model does not support."
+          : "The request was rejected by the AI provider. Please check your prompt and attachments.",
+        { classification: kind, ...detail })
+    }
+    return apiError(c, 503, "upstream_unavailable", "The AI models are unavailable at the moment. Please try again shortly.", {
+      retryAfter: Math.min(60, last?.retryAfterSeconds ?? 5), ...detail,
+    })
   }
 
   // ---- non-streaming: try each candidate in full, fall back on any failure ----
@@ -725,130 +745,9 @@ async function complete(c: Context, held: Held): Promise<Response> {
       }
       if (refusal && !lastErr) return refuseHold(refusal)
     } catch (err) {
-      if (err instanceof ContextWindowExceededError) {
-        bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `context_window_exceeded: required=${err.requiredTokens}, largest=${err.largestAvailable}`, requestId: reqId }))
-        return c.json({
-          error: {
-            message: err.message,
-            type: "context_length_exceeded",
-            code: "context_length_exceeded",
-            required_tokens: err.requiredTokens,
-            largest_context_window: err.largestAvailable,
-            suggested_action: "compact_context_or_summarize",
-            tier: err.tier,
-          }
-        }, 413)
-      }
-      if (err instanceof ExplicitModelCapabilityError) {
-        bg(recordRequest({ userId: user.id, ip, modelLabel: err.requestedModel, status: "rejected", rejectReason: `unsupported_capability: ${err.missingCapabilities.join(",")}`, requestId: reqId }))
-        return c.json({
-          error: {
-            message: err.message,
-            type: "unsupported_capability",
-            code: "unsupported_capability",
-            missing_capabilities: err.missingCapabilities,
-            requested_model: err.requestedModel,
-          }
-        }, 400)
-      }
-      if (err instanceof UnsupportedCapabilityError) {
-        const errCode = err.missingCapabilities.includes("tools") ? "NO_TOOL_CAPABLE_MODEL_AVAILABLE" : "unsupported_capability"
-        bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `${errCode.toLowerCase()}: ${err.missingCapabilities.join(",")}`, requestId: reqId }))
-        return c.json({
-          error: {
-            message: err.message,
-            type: errCode.toLowerCase(),
-            code: errCode,
-            missing_capabilities: err.missingCapabilities,
-            tier: err.tier,
-          }
-        }, 400)
-      }
-      throw err
+      return refuseRequest(err)
     }
-
-    const totalElapsed = Date.now() - started
-    if (totalElapsed >= requestDeadlineMs || failoverChain.some(f => f.kind === "deadline_exceeded")) {
-      bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "gateway_deadline_exceeded", requestId: reqId }))
-      return c.json({
-        error: {
-          message: "Gateway deadline exceeded across fallback attempts",
-          type: "gateway_deadline_exceeded",
-          code: "gateway_deadline_exceeded",
-          failover_chain: failoverChain,
-        }
-      }, 504)
-    }
-
-    if (breakLoopErr) {
-      const classification = classifyProviderError(breakLoopErr)
-      const status = breakLoopStatus(classification)
-      bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `non_retryable: ${failureReason(breakLoopErr)}`, requestId: reqId }))
-      logStructuredRequest({
-        requestId: reqId,
-        userId: user.id,
-        tier: complexity.tier,
-        model: "n/a",
-        attemptCount: tried.size,
-        totalLatencyMs: Date.now() - started,
-        overheadMs: Math.round(performance.now() - reqStart),
-        tokens: { input: 0, output: 0, cached: 0 },
-        costUsd: 0,
-        cancelled: false,
-        failoverChain,
-        status: "rejected",
-        errorReason: `non_retryable: ${failureReason(breakLoopErr)}`,
-        stream: false,
-      })
-      const readableMessage = classification.kind === "content_policy_violation" ? "Your request was rejected for violating safety policies." :
-                              classification.kind === "unsupported_parameter" ? "Your request contained an unsupported parameter or feature." :
-                              classification.kind === "context_length_exceeded" ? "Your request is too long for this model." :
-                              "Your request was rejected by the AI provider. Please check your prompt and attachments.";
-      return c.json({
-        error: {
-          message: readableMessage,
-          type: "upstream_rejected_request",
-          code: "UPSTREAM_REJECTED_REQUEST",
-          classification: classification.kind,
-          upstream_status: classification.statusCode ?? null,
-        }
-      }, status as 400)
-    }
-
-    bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "all_fallback_attempts_failed", requestId: reqId }))
-    logStructuredRequest({
-      requestId: reqId,
-      userId: user.id,
-      tier: complexity.tier,
-      model: "n/a",
-      attemptCount: tried.size,
-      totalLatencyMs: Date.now() - started,
-      overheadMs: Math.round(performance.now() - reqStart),
-      tokens: { input: 0, output: 0, cached: 0 },
-      costUsd: 0,
-      cancelled: false,
-      failoverChain,
-      status: "failure",
-      errorReason: "all_fallback_attempts_failed",
-      stream: false,
-    })
-    const lastClassification = lastErr ? classifyProviderError(lastErr) : null
-    const hint = lastClassification
-      ? hintForClassification(lastClassification)
-      : "No AI providers responded successfully."
-    const errorType = tried.size === 0 ? "NO_PROVIDERS_CONFIGURED" : "ALL_PROVIDERS_FAILED"
-    const message = tried.size === 0 ? "No AI providers configured — add one in the admin dashboard" : "All AI providers are currently unavailable. Please try again later."
-    return c.json({
-      error: {
-        message,
-        type: errorType.toLowerCase(),
-        code: errorType,
-        hint,
-        last_failure: lastClassification
-          ? { kind: lastClassification.kind, action: lastClassification.action, statusCode: lastClassification.statusCode ?? null }
-          : null,
-      }
-    }, tried.size === 0 ? 503 : 502)
+    return failed()
   }
 
   // ---- streaming: peek each candidate for real output before committing to the client ----
@@ -857,22 +756,8 @@ async function complete(c: Context, held: Held): Promise<Response> {
     const slot = await acquireStreamSlot(user.id, streamLimit)
     if (!slot.acquired) {
       bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "concurrency_limit_exceeded", requestId: reqId }))
-      const errorBody = {
-        error: {
-          message: `Concurrent stream limit exceeded (${streamLimit} per account). Please wait for an existing stream to complete.`,
-          type: "rate_limit_exceeded",
-          code: "concurrency_limit_exceeded",
-          limit_reason: "concurrent_streams",
-          retry_after: 1,
-        },
-      }
-      const sseBody = `data: ${JSON.stringify(errorBody)}\n\ndata: [DONE]\n\n`
-      return new Response(sseBody, {
-        status: 429,
-        headers: {
-          ...SSE_HEADERS,
-          "Retry-After": "1",
-        },
+      return apiError(c, 429, "rate_limited", `At most ${streamLimit} answers at the same time per account. Wait for one to finish.`, {
+        retryAfter: 1, limit_reason: "concurrent_streams",
       })
     }
     held.streamSlotId = slot.slotId
@@ -1056,46 +941,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
     }
     if (refusal && !lastErr && !committedStream) return refuseHold(refusal)
   } catch (err) {
-    if (err instanceof ContextWindowExceededError) {
-      bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `context_window_exceeded: required=${err.requiredTokens}, largest=${err.largestAvailable}`, requestId: reqId }))
-      return c.json({
-        error: {
-          message: err.message,
-          type: "context_length_exceeded",
-          code: "context_length_exceeded",
-          required_tokens: err.requiredTokens,
-          largest_context_window: err.largestAvailable,
-          suggested_action: "compact_context_or_summarize",
-          tier: err.tier,
-        }
-      }, 413)
-    }
-    if (err instanceof ExplicitModelCapabilityError) {
-      bg(recordRequest({ userId: user.id, ip, modelLabel: err.requestedModel, status: "rejected", rejectReason: `unsupported_capability: ${err.missingCapabilities.join(",")}`, requestId: reqId }))
-      return c.json({
-        error: {
-          message: err.message,
-          type: "unsupported_capability",
-          code: "unsupported_capability",
-          missing_capabilities: err.missingCapabilities,
-          requested_model: err.requestedModel,
-        }
-      }, 400)
-    }
-    if (err instanceof UnsupportedCapabilityError) {
-      const errCode = err.missingCapabilities.includes("tools") ? "NO_TOOL_CAPABLE_MODEL_AVAILABLE" : "unsupported_capability"
-      bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `${errCode.toLowerCase()}: ${err.missingCapabilities.join(",")}`, requestId: reqId }))
-      return c.json({
-        error: {
-          message: err.message,
-          type: errCode.toLowerCase(),
-          code: errCode,
-          missing_capabilities: err.missingCapabilities,
-          tier: err.tier,
-        }
-      }, 400)
-    }
-    throw err
+    return refuseRequest(err)
   }
 
   if (committedStream && committedTarget) {
@@ -1114,78 +960,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
     })
   }
 
-  const streamElapsed = Date.now() - started
-  if (streamElapsed >= requestDeadlineMs || failoverChain.some(f => f.kind === "deadline_exceeded")) {
-    bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "gateway_deadline_exceeded", requestId: reqId }))
-    return c.json({
-      error: {
-        message: "Gateway deadline exceeded across fallback attempts",
-        type: "gateway_deadline_exceeded",
-        code: "gateway_deadline_exceeded",
-        failover_chain: failoverChain,
-      }
-    }, 504)
-  }
-
-  if (breakLoopErr) {
-    const classification = classifyProviderError(breakLoopErr)
-    const status = breakLoopStatus(classification)
-    bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: `non_retryable: ${failureReason(breakLoopErr)}`, requestId: reqId }))
-    const readableMessage = classification.kind === "content_policy_violation" ? "Your request was rejected for violating safety policies." :
-                            classification.kind === "unsupported_parameter" ? "Your request contained an unsupported parameter or feature." :
-                            classification.kind === "context_length_exceeded" ? "Your request is too long for this model." :
-                            "Your request was rejected by the AI provider. Please check your prompt and attachments.";
-    const sseBody = `data: ${JSON.stringify({
-      error: {
-        message: readableMessage,
-        type: "upstream_rejected_request",
-        code: "UPSTREAM_REJECTED_REQUEST",
-        classification: classification.kind,
-        upstream_status: classification.statusCode ?? null,
-      }
-    })}\n\ndata: [DONE]\n\n`
-    return new Response(sseBody, {
-      status: status,
-      headers: SSE_HEADERS,
-    })
-  }
-
-  bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: "all_fallback_attempts_failed", requestId: reqId }))
-  logStructuredRequest({
-    requestId: reqId,
-    userId: user.id,
-    tier: complexity.tier,
-    model: "n/a",
-    attemptCount: tried.size,
-    totalLatencyMs: Date.now() - started,
-    overheadMs: Math.round(performance.now() - reqStart),
-    tokens: { input: 0, output: 0, cached: 0 },
-    costUsd: 0,
-    cancelled: false,
-    failoverChain,
-    status: "failure",
-    errorReason: "all_fallback_attempts_failed",
-    stream: true,
-  })
-  const errorType = tried.size === 0 ? "NO_PROVIDERS_CONFIGURED" : "ALL_PROVIDERS_FAILED"
-  const message = tried.size === 0 ? "No AI providers configured — add one in the admin dashboard" : "All AI providers are currently unavailable. Please try again later."
-  const lastClassification = lastErr ? classifyProviderError(lastErr) : null
-  const hint = lastClassification ? hintForClassification(lastClassification) : "No AI providers responded successfully."
-  const sseBody = `data: ${JSON.stringify({
-    error: {
-      message: message,
-      type: errorType.toLowerCase(),
-      code: errorType,
-      hint,
-      last_failure: lastClassification
-        ? { kind: lastClassification.kind, action: lastClassification.action, statusCode: lastClassification.statusCode ?? null }
-        : null,
-    }
-  })}\n\ndata: [DONE]\n\n`
-  return new Response(sseBody, {
-    status: 200,
-    headers: SSE_HEADERS,
-  })
+  return failed()
 }
 
 gateway.get("/embedding-models", requireApiKey(), async (c) => {

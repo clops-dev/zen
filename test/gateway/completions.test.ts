@@ -155,7 +155,7 @@ describe("non-stream completions", () => {
     })
     expect(res.status).toBe(402)
     const body = await res.json() as any
-    expect(body.error.code).toBe("insufficient_credits")
+    expect(body.error.code).toBe("trial_finished") // never paid
   })
 
   test("invalid payload returns 400", async () => {
@@ -192,15 +192,15 @@ describe("non-stream completions", () => {
     // approach to test the fallback chain.
     // The fake upstream returns 429 for rate_limited_429 scenario.
     // Since we only have one provider/model registered, the gateway will
-    // exhaust all candidates and return 502.
+    // exhaust all candidates and return 503.
     const res = await post("/v1/chat/completions", {
       model: "zen/auto",
       messages: [{ role: "user", content: "hello" }],
       stream: false,
     }, buildHeaders("rate_limited_429"))
 
-    // With only one provider, all fallbacks fail → 502
-    expect([429, 502]).toContain(res.status)
+    // With only one provider, all fallbacks fail → 503
+    expect(res.status).toBe(503)
     const body = await res.json() as any
     expect(body.error).toBeDefined()
   })
@@ -212,7 +212,7 @@ describe("non-stream completions", () => {
       stream: false,
     }, buildHeaders("server_error_500"))
 
-    expect([500, 502]).toContain(res.status)
+    expect(res.status).toBe(503)
     const body = await res.json() as any
     expect(body.error).toBeDefined()
   })
@@ -261,7 +261,7 @@ describe("streaming completions", () => {
     expect(text.trimEnd()).toMatch(/data: \[DONE\]$/)
   })
 
-  test("streaming: insufficient credits returns 402 SSE error", async () => {
+  test("streaming: insufficient credits returns 402", async () => {
     const brokeUser = await db.seedUser({ creditsDt: 0 })
     const res = await post("/v1/chat/completions", {
       model: "zen/auto",
@@ -281,13 +281,9 @@ describe("streaming completions", () => {
       stream: true,
     }, buildHeaders("server_error_500"))
 
-    // Even on failure, gateway always returns 200 for streaming + sends error in SSE
-    // OR returns 200 and emits an error event with [DONE]
-    // The exact behavior depends on whether the error happens before first token.
-    expect(res.status).toBe(200)
-    const text = await res.text()
-    // Should end with [DONE]
-    expect(text).toContain("[DONE]")
+    // Nothing was sent yet, so the client gets a real status and plain JSON.
+    expect(res.status).toBe(503)
+    expect(((await res.json()) as any).error.code).toBe("upstream_unavailable")
   })
 
   test("streaming: tool call single — chunks have correct structure", async () => {

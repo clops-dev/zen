@@ -1436,11 +1436,14 @@ export function classifyProviderError(err: unknown): ProviderErrorClassification
     if (statusCode === 429) return buildResult("continue", "rate_limited", { statusCode, isModelSpecific: true })
     if (statusCode >= 500 && statusCode < 600) return buildResult("continue", "server_error", { statusCode, isModelSpecific: false })
     if (statusCode === 400) {
-      if (msgLower.includes("context length") || msgLower.includes("context_length") || msgLower.includes("maximum context")) {
+      if (msgLower.includes("context length") || msgLower.includes("context_length") || msgLower.includes("maximum context") || msgLower.includes("prompt is too long")) {
         return buildResult("break_loop", "context_length_exceeded", { statusCode, isModelSpecific: true })
       }
       return buildResult("break_loop", "bad_request", { statusCode, isModelSpecific: false })
     }
+    // Our own account at this provider is out of money. That is an outage for
+    // the customer, not their bill.
+    if (statusCode === 402) return buildResult("skip_candidate", "quota_exceeded", { statusCode, isModelSpecific: false })
     if (statusCode === 422) return buildResult("break_loop", "invalid_request", { statusCode, isModelSpecific: false })
     if (statusCode === 408) return buildResult("continue", "timeout", { statusCode, isModelSpecific: false }) // request timeout from the provider
     // 401/403/404: this candidate is dead, but the request may still be
@@ -1579,8 +1582,10 @@ export function callStreaming(
   const capToDeadline = (ms: number) => deadlineMs == null ? ms : Math.max(1, Math.min(ms, deadlineMs))
   const connectMs = capToDeadline(env.UPSTREAM_CONNECT_TIMEOUT_MS)
   const firstTokenMs = capToDeadline(env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS)
-  const idleMs = capToDeadline(env.UPSTREAM_IDLE_TIMEOUT_MS_STREAMING)
-  const maxMs = capToDeadline(env.UPSTREAM_MAX_STREAM_DURATION_MS)
+  // The request deadline ends with the first token. After it, a long answer is
+  // normal and only these two may cut it.
+  const idleMs = env.UPSTREAM_IDLE_TIMEOUT_MS_STREAMING
+  const maxMs = env.UPSTREAM_MAX_STREAM_DURATION_MS
 
   // One AbortController for this entire streaming call. Every timer below
   // funnels into the same controller via the shared racePromise. The

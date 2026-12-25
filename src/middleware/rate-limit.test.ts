@@ -391,7 +391,7 @@ describe("Rate Limiting & Attack Defense Tests", () => {
       expect(responses.map(response => response.status)).toEqual([200, 200, 200, 429])
       const denied = responses[3]!
       const body = await denied.json() as { error: { code: string; limit_reason: string; retry_after: number } }
-      expect(body.error.code).toBe("rate_limit_exceeded")
+      expect(body.error.code).toBe("rate_limited")
       expect(body.error.limit_reason).toBe("requests_per_minute")
       expect(body.error.retry_after).toBeGreaterThan(0)
       expect(denied.headers.get("Retry-After")).toBeDefined()

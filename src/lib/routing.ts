@@ -467,6 +467,26 @@ export async function findAliasTarget(aliasName: string): Promise<AliasResolutio
   return null
 }
 
+/** Whether some enabled model could serve the request if every provider were
+ * up. Tells "too long" and "not supported" apart from an outage. */
+async function servableWhenHealthy(requirements: RouteRequirements): Promise<boolean> {
+  try {
+    const rows = await withDbResilience(() => sql<Candidate[]>`
+      SELECT m.context_window, m.supports_tools, m.supports_vision, m.supports_json_mode
+      FROM models m JOIN providers p ON p.id = m.provider_id
+      WHERE m.enabled = true AND p.enabled = true
+    `)
+    return rows.some((row) =>
+      (!requirements.requiresTools || row.supports_tools) &&
+      (!requirements.requiresVision || row.supports_vision) &&
+      (!requirements.requiresJsonMode || row.supports_json_mode) &&
+      candidateFitsContext(row, requirements.requiredTokens, { value: null }))
+  } catch (err) {
+    console.error("[routing] could not list enabled models:", err)
+    return true
+  }
+}
+
 export async function pickRoute(
   startTier: ComplexityTier,
   maxTier: ComplexityTier = "complex",
@@ -597,14 +617,18 @@ export async function pickRoute(
     console.error("[routing] fallback query failed:", err)
   }
 
-  if (requirements.requiresTools && missingCaps.has('tools') && !anyCapable) {
+  const tooLong = requirements.requiredTokens !== undefined && largestSink.value !== null && !anyFits
+  const incapable = requirements.requiresTools && missingCaps.has('tools') && !anyCapable
+  if ((tooLong || incapable) && await servableWhenHealthy(requirements)) return null
+
+  if (incapable) {
     throw new UnsupportedCapabilityError(['tools'], effectiveStartTier)
   }
 
   // Only when no model could ever hold the request. A model that fits but was
   // already tried is an upstream failure, not a conversation that is too long.
-  if (requirements.requiredTokens !== undefined && largestSink.value !== null && !anyFits) {
-    throw new ContextWindowExceededError(requirements.requiredTokens, largestSink.value, effectiveStartTier)
+  if (tooLong) {
+    throw new ContextWindowExceededError(requirements.requiredTokens!, largestSink.value!, effectiveStartTier)
   }
   return null
 }

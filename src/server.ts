@@ -11,6 +11,7 @@ import { requestId } from "./middleware/request-id"
 import { securityHeaders } from "./middleware/security-headers"
 import { readyz } from "./lib/readiness"
 import { log } from "./lib/logger"
+import { apiError } from "./lib/api-error"
 import { renderMetrics } from "./lib/metrics"
 import { CREDIT_PACKAGES, DT_PER_USD } from "./lib/credits"
 
@@ -111,6 +112,7 @@ app.get("/", (c) => c.redirect("/zencode", 303))
 
 app.onError((err, c) => {
   log.error("unhandled_error", { request_id: c.get("requestId"), path: c.req.path }, err)
+  if (c.req.path.startsWith("/v1/")) return apiError(c, 500, "internal_error", "Something went wrong on our side. Please try again.")
   const accept = c.req.header("Accept") ?? ""
   if (accept.includes("text/html")) {
     if (isProd) {
@@ -260,6 +262,7 @@ if (existsSync(spaDir) && statSync(spaDir).isDirectory()) {
 }
 
 app.notFound((c) => {
+  if (c.req.path.startsWith("/v1/")) return apiError(c, 404, "not_found", `${c.req.method} ${c.req.path} does not exist.`)
   if ((c.req.header("Accept") ?? "").includes("text/html")) return c.html("<h1>404 not found</h1>", 404)
   return c.json({ error: "not_found", path: c.req.path }, 404)
 })

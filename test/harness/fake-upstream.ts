@@ -36,6 +36,10 @@
  *   endless                 — One chunk every 10 ms until the client goes away
  *   usage_missing_nonstream — Complete JSON answer without a usage field
  *   error_mid_stream        — One chunk, then an error event
+ *   payment_required_402    — Our account at the provider has no money left
+ *   bad_request_400         — The provider rejects the request
+ *   context_too_long_400    — The provider says the conversation is too long
+ *   steady_1500             — One chunk every 100 ms for 1.5 s
  */
 
 export interface RecordedRequest {
@@ -295,6 +299,30 @@ const scenarios: Record<string, ScenarioHandler> = {
   },
 
   // --- error paths --------------------------------------------------------
+
+  payment_required_402: () => Response.json({ error: { message: "Insufficient credits", code: 402 } }, { status: 402 }),
+  bad_request_400: () => Response.json({ error: { message: "tool messages out of order" } }, { status: 400 }),
+  context_too_long_400: () =>
+    Response.json({ error: { message: "This model's maximum context length is 8192 tokens", code: "context_length_exceeded" } }, { status: 400 }),
+
+  steady_1500: (_req, rec) => {
+    const stream = new ReadableStream({
+      async start(ctrl) {
+        rec.respondedAt = Date.now()
+        try {
+          for (let i = 0; i < 15; i++) {
+            ctrl.enqueue(sse(textChunk("chatcmpl-steady", "steady", " tick")))
+            await sleep(100)
+          }
+          ctrl.enqueue(sse({ ...baseChunk("chatcmpl-steady", "steady"), choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 15, total_tokens: 25 } }))
+          ctrl.enqueue(DONE)
+          ctrl.close()
+        } catch { /* client aborted */ }
+      },
+      cancel() { rec.clientAborted = true },
+    })
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } })
+  },
 
   rate_limited_429: (_req, rec) => {
     rec.respondedAt = Date.now()

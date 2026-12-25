@@ -280,7 +280,7 @@ describe("rate limit", () => {
       if (res.status === 429) {
         got429 = true
         const body = await res.json() as any
-        expect(body.error.code).toBe("rate_limit_exceeded")
+        expect(body.error.code).toBe("rate_limited")
         // Retry-After header should be present
         expect(res.headers.get("Retry-After")).toBeTruthy()
         break
@@ -324,7 +324,7 @@ describe("credits and quota", () => {
     })
     expect(res.status).toBe(402)
     const body = await res.json() as any
-    expect(body.error.code).toBe("insufficient_credits")
+    expect(body.error.code).toBe("trial_finished") // never paid
   })
 
   test("user with credits can make a request", async () => {
@@ -342,7 +342,7 @@ describe("credits and quota", () => {
       }),
     })
     // With credits, request should proceed (200 or fail on provider side)
-    expect([200, 502]).toContain(res.status)
+    expect([200, 503]).toContain(res.status)
   })
 
   test("concurrency overdraw: N parallel requests against small balance", async () => {

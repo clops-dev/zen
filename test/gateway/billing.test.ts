@@ -200,7 +200,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("billing", () => {
     await route("server_error_500", "rate_limited_429")
     const user = await db.seedUser({ creditsDt: 1 })
     const res = await chat(user, { stream })
-    expect(await res.text()).toContain("ALL_PROVIDERS_FAILED")
+    expect(await res.text()).toContain("upstream_unavailable")
     expect(await db.settled(user.id)).toHaveLength(0)
     expect(await balance(user)).toBe(1)
     // Nothing is still held: the full balance is spendable at once.

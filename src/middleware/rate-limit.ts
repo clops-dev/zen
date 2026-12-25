@@ -2,6 +2,7 @@ import type { MiddlewareHandler, Context } from "hono"
 import { sql, withDbResilience } from "../lib/db"
 import { env } from "../lib/env"
 import { getClientIp } from "../lib/client-ip"
+import { apiError } from "../lib/api-error"
 import {
   DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER,
   GATEWAY_TOKEN_LIMIT_WINDOW_MS,
@@ -241,7 +242,7 @@ export const rateLimit = (
   tierAware = false,
 ): MiddlewareHandler => async (c, next) => {
   const user = c.var.apiUser
-  if (!user) return c.json({ error: "unauthorized" }, 401)
+  if (!user) return apiError(c, 401, "invalid_api_key", "No API key was sent.")
   const effectiveUserLimit = tierAware
     ? gatewayRateLimitRpmFor({ role: user.role, tier: user.tier }, limit)
     : limit
@@ -263,35 +264,15 @@ export const rateLimit = (
     const retryAfterSec = Math.max(1, windowResetAt - Math.floor(now / 1000))
     const isUserLimit = !userDecision.allowed
 
-    c.header("Retry-After", String(retryAfterSec))
     c.header("X-RateLimit-Limit-Requests", String(isUserLimit ? effectiveUserLimit : effectiveIpLimit))
     c.header("X-RateLimit-Remaining-Requests", "0")
     c.header("X-RateLimit-Reset-Requests", String(windowResetAt))
 
-    const errorBody = {
-      error: {
-        message: `Rate limit exceeded: ${isUserLimit ? effectiveUserLimit : effectiveIpLimit} requests per ${Math.round(windowMs / 1000)}s window. Please retry after ${retryAfterSec}s.`,
-        type: "rate_limit_exceeded",
-        code: "rate_limit_exceeded",
-        limit_reason: isUserLimit ? "requests_per_minute" : "ip_requests_per_minute",
-        retry_after: retryAfterSec,
-      },
-    }
-
-    const acceptHeader = c.req.header("accept") ?? ""
-    if (acceptHeader.includes("text/event-stream")) {
-      const sseBody = `data: ${JSON.stringify(errorBody)}\n\ndata: [DONE]\n\n`
-      return new Response(sseBody, {
-        status: 429,
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          "Retry-After": String(retryAfterSec),
-        },
-      })
-    }
-
-    return c.json(errorBody, 429)
+    return apiError(
+      c, 429, "rate_limited",
+      `Too many requests: at most ${isUserLimit ? effectiveUserLimit : effectiveIpLimit} per ${Math.round(windowMs / 1000)}s. Retry after ${retryAfterSec}s.`,
+      { retryAfter: retryAfterSec, limit_reason: isUserLimit ? "requests_per_minute" : "ip_requests_per_minute" },
+    )
   }
 
   return next()
