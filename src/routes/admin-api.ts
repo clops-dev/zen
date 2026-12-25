@@ -16,6 +16,9 @@ import {
   getTransactionHistory,
   addCredits,
   isValidPackage,
+  PurchaseError,
+  getPaymentInstructions,
+  setPaymentInstructions,
   DT_PER_USD,
   getPendingPaymentDemands,
   confirmPaymentDemand,
@@ -26,6 +29,10 @@ import {
 } from "../lib/credits"
 
 export const adminApi = new Hono()
+import { log } from "../lib/logger"
+import { notify } from "../lib/mailer"
+import { topUpUrl } from "../lib/api-error"
+
 adminApi.use("*", requireAdmin())
 adminApi.use("*", csrfProtection())
 
@@ -2167,66 +2174,94 @@ adminApi.get("/payments/demands", async (c) => {
   }
 })
 
-/**
- * POST /admin-api/payments/demands/:id/confirm
- * Admin grants & confirms a user's pending payment demand.
- */
+/** Tell the customer about the decision. The decision stands even when the mail
+ * cannot be sent; the admin is told so. */
+async function tellCustomer(result: { user_id: string; amount_dt: number; payment_ref: string | null }, reason?: string): Promise<boolean> {
+  const [user] = await withDbResilience(() => sql`SELECT email, locale FROM users WHERE id = ${result.user_id}`)
+  const about = { amountDt: result.amount_dt, reference: result.payment_ref, url: topUpUrl() }
+  return notify(
+    user!.email,
+    reason === undefined ? { kind: "purchase_confirmed", ...about } : { kind: "purchase_rejected", reason, ...about },
+    user!.locale === "en" ? "en" : "fr",
+  )
+}
+
+function purchaseFailed(c: any, err: unknown) {
+  if (err instanceof PurchaseError) return jsonError(c, err.status, err.code, err.message)
+  log.error("payment_decision_failed", { error: err instanceof Error ? err.message : String(err) })
+  return jsonError(c, 500, "decision_failed", "The decision could not be saved. Reload the list before trying again.")
+}
+
+/** POST /admin-api/payments/demands/:id/confirm — credit a purchase, once. */
 adminApi.post("/payments/demands/:id/confirm", async (c) => {
   const id = c.req.param("id")
   const adminSession = c.var.session
   const body = await c.req.json().catch(() => ({}))
-  const note = typeof body.note === "string" ? body.note.trim() : undefined
+  const note = typeof body?.note === "string" ? body.note.trim() : undefined
 
   try {
     const result = await confirmPaymentDemand(id, adminSession.userId, note)
-
-    const adminEmail = await actorEmailFor(adminSession.userId)
     await audit({
       actorId: adminSession.userId,
-      actorEmail: adminEmail,
+      actorEmail: await actorEmailFor(adminSession.userId),
       action: "payments.confirm",
       resource: "credit_transaction",
       resourceId: id,
       metadata: {
         amount_dt: result.amount_dt,
         user_id: result.user_id,
+        payment_ref: result.payment_ref,
         new_balance_dt: result.new_balance_dt,
       },
     })
-
-    return c.json({ ok: true, ...result })
+    return c.json({ ok: true, ...result, email_sent: await tellCustomer(result) })
   } catch (err) {
-    return c.json({ error: "confirm_failed", message: err instanceof Error ? err.message : String(err) }, 500)
+    return purchaseFailed(c, err)
   }
 })
 
-/**
- * POST /admin-api/payments/demands/:id/reject
- * Admin rejects a user's pending payment demand.
- */
+/** POST /admin-api/payments/demands/:id/reject — the customer reads the reason. */
 adminApi.post("/payments/demands/:id/reject", async (c) => {
   const id = c.req.param("id")
   const adminSession = c.var.session
   const body = await c.req.json().catch(() => ({}))
-  const note = typeof body.note === "string" ? body.note.trim() : undefined
+  const reason = typeof body?.reason === "string" ? body.reason.trim() : ""
+  if (reason.length < 3 || reason.length > 500) return jsonError(c, 400, "reason_required", "Write a reason for the customer, 3 to 500 characters.")
 
   try {
-    const result = await rejectPaymentDemand(id, adminSession.userId, note)
-
-    const adminEmail = await actorEmailFor(adminSession.userId)
+    const result = await rejectPaymentDemand(id, adminSession.userId, reason)
     await audit({
       actorId: adminSession.userId,
-      actorEmail: adminEmail,
+      actorEmail: await actorEmailFor(adminSession.userId),
       action: "payments.reject",
       resource: "credit_transaction",
       resourceId: id,
-      metadata: { note },
+      metadata: { reason, user_id: result.user_id, payment_ref: result.payment_ref },
     })
-
-    return c.json(result)
+    return c.json({ ok: true, ...result, email_sent: await tellCustomer(result, reason) })
   } catch (err) {
-    return c.json({ error: "reject_failed", message: err instanceof Error ? err.message : String(err) }, 500)
+    return purchaseFailed(c, err)
   }
+})
+
+/** What customers read before they pay. Empty closes the sales. */
+adminApi.get("/payments/instructions", async (c) => c.json({ instructions: await getPaymentInstructions() }))
+
+adminApi.put("/payments/instructions", async (c) => {
+  const body = await c.req.json().catch(() => ({}))
+  if (typeof body?.instructions !== "string" || body.instructions.length > 4000) {
+    return jsonError(c, 400, "invalid_instructions", "Send a text of 4000 characters at most.")
+  }
+  const instructions = body.instructions.trim()
+  await setPaymentInstructions(instructions, c.var.session.userId)
+  await audit({
+    actorId: c.var.session.userId,
+    actorEmail: await actorEmailFor(c.var.session.userId),
+    action: "payments.instructions",
+    resource: "app_settings",
+    metadata: { length: instructions.length },
+  })
+  return c.json({ ok: true, instructions })
 })
 
 // ---------------------------------------------------------------------------

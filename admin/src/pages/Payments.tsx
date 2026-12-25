@@ -23,6 +23,8 @@ import {
   listPaymentDemands,
   confirmPaymentDemand,
   rejectPaymentDemand,
+  getPaymentInstructions,
+  savePaymentInstructions,
   grantUserCredits,
   walletSummary,
   listUsers,
@@ -51,6 +53,7 @@ export function PaymentsPage() {
   const [searchTerm, setSearchTerm] = useState<string>("")
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [rejectingId, setRejectingId] = useState<string | null>(null)
+  const [reason, setReason] = useState("")
 
   // 1. Fetch pending demands
   const demandsQuery = useQuery({
@@ -81,6 +84,7 @@ export function PaymentsPage() {
     mutationFn: ({ id, note }: { id: string; note?: string }) => confirmPaymentDemand(id, note),
     onSuccess: (res) => {
       toast("success", `Payment demand confirmed! Granted ${res.amount_dt} DT. New balance: ${res.new_balance_dt.toFixed(1)} DT`)
+      if (!res.email_sent) toast("error", "The credit is added, but the email could not be sent. Tell the customer yourself.")
       setConfirmingId(null)
       qc.invalidateQueries({ queryKey: ["paymentDemands"] })
       qc.invalidateQueries({ queryKey: ["walletSummary"] })
@@ -88,21 +92,24 @@ export function PaymentsPage() {
     },
     onError: (err: any) => {
       toast("error", err?.message ?? "Failed to confirm payment demand")
+      qc.invalidateQueries({ queryKey: ["paymentDemands"] })
       setConfirmingId(null)
     },
   })
 
   // Reject demand mutation
   const rejectMut = useMutation({
-    mutationFn: ({ id, note }: { id: string; note?: string }) => rejectPaymentDemand(id, note),
-    onSuccess: () => {
+    mutationFn: ({ id, reason }: { id: string; reason: string }) => rejectPaymentDemand(id, reason),
+    onSuccess: (res) => {
       toast("info", "Payment demand rejected")
+      if (!res.email_sent) toast("error", "The email could not be sent. Tell the customer yourself.")
       setRejectingId(null)
+      setReason("")
       qc.invalidateQueries({ queryKey: ["paymentDemands"] })
     },
     onError: (err: any) => {
       toast("error", err?.message ?? "Failed to reject demand")
-      setRejectingId(null)
+      qc.invalidateQueries({ queryKey: ["paymentDemands"] })
     },
   })
 
@@ -286,6 +293,8 @@ export function PaymentsPage() {
         </div>
       </div>
 
+      <Instructions />
+
       {/* Pending User Demands Section */}
       <div className="card overflow-hidden border-line">
         <div className="p-4 border-b border-line bg-panel/50 flex items-center justify-between">
@@ -310,7 +319,7 @@ export function PaymentsPage() {
                 <th>Equivalent (USD)</th>
                 <th>Request Date</th>
                 <th>Status</th>
-                <th>Notes / Ref</th>
+                <th>Payment reference</th>
                 <th className="text-right">Actions</th>
               </tr>
             </thead>
@@ -340,15 +349,18 @@ export function PaymentsPage() {
                       Pending Approval
                     </span>
                   </td>
-                  <td className="text-xs text-muted max-w-xs truncate">
-                    {d.admin_note ?? d.payment_ref ?? "Standard credit top-up demand"}
+                  <td className="text-xs max-w-xs break-words">
+                    {d.payment_ref ? <span className="font-mono text-text">{d.payment_ref}</span> : <span className="text-muted">None given</span>}
+                    {d.reference_reused > 0 && (
+                      <div className="text-bad mt-1">Also sent for {d.reference_reused} other purchase{d.reference_reused > 1 ? "s" : ""}</div>
+                    )}
                   </td>
                   <td className="text-right">
                     <div className="flex items-center justify-end gap-2">
                       <button
                         onClick={() => {
                           setConfirmingId(d.id)
-                          confirmMut.mutate({ id: d.id, note: "Confirmed & granted by admin" })
+                          confirmMut.mutate({ id: d.id })
                         }}
                         disabled={confirmMut.isPending && confirmingId === d.id}
                         className="btn-primary text-xs flex items-center gap-1.5 py-1 px-3"
@@ -363,18 +375,38 @@ export function PaymentsPage() {
 
                       <button
                         onClick={() => {
-                          if (confirm("Decline and reject this payment demand?")) {
-                            setRejectingId(d.id)
-                            rejectMut.mutate({ id: d.id, note: "Declined by admin" })
-                          }
+                          setReason("")
+                          setRejectingId(rejectingId === d.id ? null : d.id)
                         }}
-                        disabled={rejectMut.isPending && rejectingId === d.id}
                         className="btn-ghost text-bad text-xs flex items-center gap-1 py-1 px-2 hover:bg-bad/10"
                       >
                         <XCircle className="size-3.5" />
-                        Decline
+                        Reject
                       </button>
                     </div>
+                    {rejectingId === d.id && (
+                      <form
+                        className="mt-2 flex flex-col items-end gap-1"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          rejectMut.mutate({ id: d.id, reason })
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          value={reason}
+                          onChange={(e) => setReason(e.target.value)}
+                          placeholder="Reason, sent to the customer"
+                          minLength={3}
+                          maxLength={500}
+                          required
+                          className="input text-xs py-1 w-full"
+                        />
+                        <button type="submit" disabled={rejectMut.isPending} className="btn-ghost text-bad text-xs py-1 px-2">
+                          Send rejection
+                        </button>
+                      </form>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -579,6 +611,57 @@ export function PaymentsPage() {
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** The text customers read before they pay. */
+function Instructions() {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const query = useQuery({ queryKey: ["paymentInstructions"], queryFn: getPaymentInstructions, refetchOnWindowFocus: false })
+  const [draft, setDraft] = useState<string | null>(null)
+  const saved = query.data?.instructions ?? ""
+  const save = useMutation({
+    mutationFn: savePaymentInstructions,
+    onSuccess: (res) => {
+      qc.setQueryData(["paymentInstructions"], { instructions: res.instructions })
+      setDraft(null)
+      toast("success", res.instructions ? "Payment instructions saved" : "Purchases are closed")
+    },
+    onError: (err: any) => toast("error", err?.message ?? "Failed to save the instructions"),
+  })
+
+  return (
+    <div className="card p-5 border-line space-y-3">
+      <div>
+        <h2 className="text-base font-semibold text-text">Payment instructions</h2>
+        <p className="text-xs text-muted mt-0.5">
+          Customers read this text before they pay, then send the reference of their payment. While it is empty, nobody can buy.
+        </p>
+      </div>
+      {query.isError ? (
+        <p className="text-xs text-bad">The instructions could not be loaded.</p>
+      ) : (
+        <>
+          <textarea
+            value={draft ?? saved}
+            onChange={(e) => setDraft(e.target.value)}
+            disabled={query.isLoading}
+            rows={5}
+            maxLength={4000}
+            className="input w-full text-sm"
+            aria-label="Payment instructions"
+          />
+          <button
+            onClick={() => save.mutate(draft ?? saved)}
+            disabled={save.isPending || draft === null || draft === saved}
+            className="btn-primary text-xs py-1.5 px-3"
+          >
+            Save
+          </button>
+        </>
+      )}
     </div>
   )
 }

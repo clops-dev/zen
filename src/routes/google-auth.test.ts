@@ -1,7 +1,8 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from "bun:test"
 import { generateKeyPairSync, sign } from "node:crypto"
 import { Hono } from "hono"
-import { googleAuth, STATE_COOKIE, VERIFIER_COOKIE, NONCE_COOKIE, LINK_USER_COOKIE } from "./google-auth"
+import { googleAuth, STATE_COOKIE, VERIFIER_COOKIE, DEVICE_CODE_COOKIE,
+  NONCE_COOKIE, LINK_USER_COOKIE } from "./google-auth"
 import { setSql, resetSql } from "../lib/db"
 import { issueSession, SESSION_COOKIE, verifySession } from "../lib/session"
 import { env } from "../lib/env"

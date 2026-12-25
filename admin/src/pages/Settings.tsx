@@ -38,7 +38,7 @@ export function SettingsPage() {
         <ul className="list-disc list-inside text-sm text-muted space-y-1">
           <li>All admin mutations go through the JSON API at <code>/admin-api</code> and are recorded in <code>audit_logs</code>.</li>
           <li>Provider API keys are stored server-side and only masked previews are returned to the SPA.</li>
-          <li>For per-user quota and usage stats, see the legacy <a href="/dashboard" className="text-accent">/dashboard</a> page.</li>
+          <li>The payment instructions shown to customers are in <a href="/admin2/payments" className="text-accent">Payments</a>.</li>
         </ul>
       </section>
     </div>

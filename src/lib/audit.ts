@@ -67,6 +67,7 @@ export type AuditAction =
   | "credits.grant"
   | "credits.adjustment"
   // payments
+  | "payments.instructions"
   | "payments.confirm"
   | "payments.reject"
   // system
@@ -80,6 +81,7 @@ export type AuditResource =
   | "routing"
   | "combo"
   | "api_key"
+  | "app_settings"
   | "credit_transaction"
   | "system"
   | "auth"

@@ -438,6 +438,8 @@ export type PaymentDemand = {
   status: string
   admin_note: string | null
   payment_ref: string | null
+  /** Other live purchases that carry the same reference. */
+  reference_reused: number
   created_at: string
 }
 
@@ -464,7 +466,7 @@ export const listPaymentDemands = () =>
 
 /** Confirm and grant a pending user payment demand. */
 export const confirmPaymentDemand = (id: string, note?: string) =>
-  request<{ ok: boolean; transaction_id: string; amount_dt: number; new_balance_dt: number }>(
+  request<{ ok: boolean; transaction_id: string; amount_dt: number; new_balance_dt: number; email_sent: boolean }>(
     `/admin-api/payments/demands/${id}/confirm`,
     {
       method: "POST",
@@ -473,14 +475,22 @@ export const confirmPaymentDemand = (id: string, note?: string) =>
   )
 
 /** Reject a pending user payment demand. */
-export const rejectPaymentDemand = (id: string, note?: string) =>
-  request<{ ok: boolean; transaction_id: string }>(
+export const rejectPaymentDemand = (id: string, reason: string) =>
+  request<{ ok: boolean; transaction_id: string; email_sent: boolean }>(
     `/admin-api/payments/demands/${id}/reject`,
     {
       method: "POST",
-      body: JSON.stringify({ note }),
+      body: JSON.stringify({ reason }),
     }
   )
+
+/** What customers read before they pay. Empty closes the sales. */
+export const getPaymentInstructions = () => request<{ instructions: string }>("/admin-api/payments/instructions")
+export const savePaymentInstructions = (instructions: string) =>
+  request<{ ok: boolean; instructions: string }>("/admin-api/payments/instructions", {
+    method: "PUT",
+    body: JSON.stringify({ instructions }),
+  })
 
 export interface FlaggedAccount {
   id: string

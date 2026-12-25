@@ -335,7 +335,9 @@ export async function getPendingPaymentDemands() {
       ct.status,
       ct.admin_note,
       ct.payment_ref,
-      ct.created_at
+      ct.created_at,
+      (SELECT count(*)::int FROM credit_transactions other
+        WHERE lower(other.payment_ref) = lower(ct.payment_ref) AND other.id <> ct.id AND other.status <> 'failed') AS reference_reused
     FROM credit_transactions ct
     JOIN users u ON u.id = ct.user_id
     WHERE ct.status = 'pending'
@@ -351,13 +353,69 @@ export async function getPendingPaymentDemands() {
     status: r.status,
     admin_note: r.admin_note ?? null,
     payment_ref: r.payment_ref ?? null,
+    /** Other live purchases with this reference, from any account. */
+    reference_reused: Number(r.reference_reused),
     created_at: r.created_at,
   }))
 }
 
+/** A purchase that cannot be made or decided, with the HTTP status that says why. */
+export class PurchaseError extends Error {
+  constructor(public readonly status: 400 | 404 | 409, public readonly code: string, message: string) {
+    super(message)
+    this.name = "PurchaseError"
+  }
+}
+
 async function notPending(db: any, transactionId: string): Promise<Error> {
   const [row] = await db`SELECT status FROM credit_transactions WHERE id = ${transactionId}`
-  return new Error(row ? `Transaction is already ${row.status}` : "Transaction not found")
+  return row
+    ? new PurchaseError(409, "already_decided", `This purchase is already ${row.status === "failed" ? "rejected" : row.status}.`)
+    : new PurchaseError(404, "not_found", "Purchase not found")
+}
+
+const PAYMENT_INSTRUCTIONS = "payment_instructions"
+const MAX_PENDING_PURCHASES = 5
+
+/** How to pay, written by the admin. Empty means that sales are closed. */
+export async function getPaymentInstructions(): Promise<string> {
+  const [row] = await withDbResilience(() => sql`SELECT value FROM app_settings WHERE key = ${PAYMENT_INSTRUCTIONS}`)
+  return row?.value ?? ""
+}
+
+export async function setPaymentInstructions(value: string, adminUserId: string): Promise<void> {
+  await withDbResilience(() => sql`
+    INSERT INTO app_settings (key, value, updated_by) VALUES (${PAYMENT_INSTRUCTIONS}, ${value}, ${adminUserId})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()
+  `)
+}
+
+/** Record that a customer says they paid for a pack. Nothing is credited until
+ * an admin confirms. Sending the same form twice records it once. */
+export async function requestPurchase(userId: string, amountDt: number, rawReference: string): Promise<{ transaction_id: string; reference: string }> {
+  const reference = rawReference.trim().replace(/\s+/g, " ")
+  if (!CREDIT_PACKAGES.some((pack) => pack.dt === amountDt)) throw new PurchaseError(400, "invalid_amount", "Choose one of the listed packs.")
+  if (reference.length < 3 || reference.length > 100) throw new PurchaseError(400, "invalid_reference", "Enter the reference of your payment, 3 to 100 characters.")
+  if (!(await getPaymentInstructions())) throw new PurchaseError(409, "purchases_closed", "Purchases are not open yet.")
+
+  const earlier = await withDbResilience(() => sql`
+    SELECT status, lower(payment_ref) = lower(${reference}) AS same FROM credit_transactions
+    WHERE user_id = ${userId} AND type = 'purchase' AND payment_ref IS NOT NULL
+  `)
+  if (earlier.filter((row) => row.status === "pending" && !row.same).length >= MAX_PENDING_PURCHASES) {
+    throw new PurchaseError(409, "too_many_pending", "Several of your purchases are waiting for confirmation. Wait for an answer first.")
+  }
+  // A rejected reference can be sent again, for example after a payment arrived late.
+  const attempt = earlier.filter((row) => row.status === "failed" && row.same).length
+  const { transaction_id } = await addCredits(userId, amountDt, "purchase", "pending", {
+    paymentRef: reference,
+    idempotencyKey: `purchase:${userId}:${reference.toLowerCase()}:${attempt}`,
+  })
+  const [row] = await withDbResilience(() => sql`SELECT amount_dt, status FROM credit_transactions WHERE id = ${transaction_id}`)
+  if (row!.status !== "pending" || Number(row!.amount_dt) !== amountDt) {
+    throw new PurchaseError(409, "reference_already_used", "You already sent this reference for another purchase.")
+  }
+  return { transaction_id, reference }
 }
 
 export async function confirmPaymentDemand(
@@ -374,7 +432,7 @@ export async function confirmPaymentDemand(
           admin_note = COALESCE(NULLIF(CONCAT_WS(' | ', NULLIF(admin_note, ''), ${suffix}::text), ''), 'Confirmed by admin'),
           created_by = ${adminUserId}
       WHERE id = ${transactionId} AND status = 'pending'
-      RETURNING user_id, amount_dt
+      RETURNING user_id, amount_dt, payment_ref
     `
     if (!txRow) throw await notPending(tx, transactionId)
 
@@ -400,6 +458,7 @@ export async function confirmPaymentDemand(
     return {
       transaction_id: transactionId,
       user_id: userId,
+      payment_ref: (txRow.payment_ref ?? null) as string | null,
       amount_dt: amountDt,
       amount_usd: Number((amountDt / DT_PER_USD).toFixed(2)),
       new_balance_dt: Number(balRow.balance_dt),
@@ -411,19 +470,25 @@ export async function confirmPaymentDemand(
 export async function rejectPaymentDemand(
   transactionId: string,
   adminUserId: string,
-  note?: string,
+  reason: string,
 ) {
   const [txRow] = await withDbResilience(() => sql`
     UPDATE credit_transactions
     SET status = 'failed',
-        admin_note = ${note ?? "Rejected by admin"},
+        admin_note = ${reason},
         created_by = ${adminUserId}
     WHERE id = ${transactionId} AND status = 'pending'
-    RETURNING id
+    RETURNING user_id, amount_dt, payment_ref
   `)
   if (!txRow) throw await notPending(sql, transactionId)
 
-  return { ok: true, transaction_id: transactionId, status: "failed" }
+  return {
+    transaction_id: transactionId,
+    user_id: txRow.user_id as string,
+    payment_ref: (txRow.payment_ref ?? null) as string | null,
+    amount_dt: Number(txRow.amount_dt),
+    status: "failed",
+  }
 }
 
 // ---------------------------------------------------------------------------

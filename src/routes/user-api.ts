@@ -28,15 +28,18 @@ import {
   issueSession,
   setSessionCookie,
 } from "../lib/session"
-import { hashPassword, verifyPassword } from "../lib/password"
+import { checkPasswordStrength, hashPassword, verifyPassword } from "../lib/password"
+import { checkAuthRateLimit } from "../lib/auth-rate-limit"
 import { checkMfaCode, enableMfa, mfaError, setupMfa, type MfaFailure } from "../lib/mfa"
 import { audit, actorEmailFor } from "../lib/audit"
 import { getActiveUser } from "../lib/active-user"
 import {
   getBalance,
   getTransactionHistory,
-  addCredits,
-  isValidPackage,
+  requestPurchase,
+  getPaymentInstructions,
+  PurchaseError,
+  CREDIT_PACKAGES,
   DT_PER_USD,
   getUserBillingSummary,
   canSeeBalance,
@@ -317,17 +320,31 @@ userApi.post("/change-password", async (c) => {
   const body = await c.req.json().catch(() => ({}))
   const { current_password, new_password } = body
 
-  if (!current_password || !new_password || typeof new_password !== "string" || new_password.length < 8) {
-    return c.json({ error: "invalid_payload", message: "Password must be at least 8 characters" }, 400)
+  if (typeof current_password !== "string" || typeof new_password !== "string" || new_password.length > 256) {
+    return c.json({ error: "invalid_payload", message: "Send the current and the new password." }, 400)
   }
 
-  const rows = await withDbResilience(() => sql`
-    SELECT password_hash FROM users WHERE id = ${userId} LIMIT 1
-  `)
-  if (rows.length === 0) return c.json({ error: "not_found" }, 404)
+  const [row] = await withDbResilience(() => sql`SELECT password_hash FROM users WHERE id = ${userId}`)
+  if (!row) return c.json({ error: "not_found", message: "Account not found" }, 404)
+  if (!row.password_hash) {
+    return c.json({ error: "no_password", message: "This account has no password yet. Choose one with \"forgot password\"." }, 400)
+  }
 
-  const ok = await verifyPassword(current_password, rows[0].password_hash)
-  if (!ok) return c.json({ error: "invalid_current_password", message: "Current password does not match" }, 400)
+  const limit = await checkAuthRateLimit("login", "email", `change:${userId}`, true)
+  if (!limit.allowed) {
+    c.header("Retry-After", String(Math.ceil((limit.retryAfterMs ?? 60_000) / 1000)))
+    return c.json({ error: "too_many_requests", message: "Too many attempts. Try again later." }, 429)
+  }
+  if (!(await verifyPassword(current_password, row.password_hash))) {
+    return c.json({ error: "invalid_current_password", message: "The current password is not correct." }, 400)
+  }
+  const strength = await checkPasswordStrength(new_password)
+  if (!strength.ok) {
+    return c.json({
+      error: "weak_password",
+      message: strength.reason === "pwned" ? "This password has appeared in a data breach. Choose another one." : "The new password needs at least 10 characters.",
+    }, 400)
+  }
 
   const newHash = await hashPassword(new_password)
   await withDbResilience(() => sql`
@@ -450,83 +467,33 @@ userApi.get("/credits", async (c) => {
 userApi.get("/credits/history", async (c) => {
   const { userId } = c.var.session
   const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 50)))
-  if (!(await canSeeBalance(userId))) return c.json({ ...(await trial(userId)), transactions: [] })
-  const txs = await getTransactionHistory(userId, limit)
-  return c.json(txs)
+  const rows = (await getTransactionHistory(userId, limit)).map(({ admin_note, ...row }) => ({
+    ...row,
+    // Notes are internal, except the reason given for a refusal.
+    reason: row.type === "purchase" && row.status === "failed" ? admin_note : null,
+  }))
+  if (await canSeeBalance(userId)) return c.json(rows)
+  // Someone who never paid may follow their own purchase, and nothing else.
+  return c.json({ ...(await trial(userId)), transactions: rows.filter((row) => row.type === "purchase") })
 })
 
 // ---------------------------------------------------------------------------
-// POST /user-api/credits/purchase-intent
-// Create a pending purchase record for the chosen DT package.
-// When a real payment provider is integrated, it will confirm this
-// transaction via a webhook; for now the record is returned to the client.
+// Buying credits: the customer pays outside the site, then sends the reference
+// of the payment. An admin confirms or rejects it.
 // ---------------------------------------------------------------------------
 
-userApi.post("/credits/purchase-intent", async (c) => {
-  const { userId } = c.var.session
-  const body = await c.req.json().catch(() => ({}))
-  const amount_dt = Number(body.amount_dt)
-
-  if (!isValidPackage(amount_dt)) {
-    return c.json({
-      error: "invalid_amount",
-      message: `amount_dt must be a multiple of 5, between 5 and 10000 DT. Got: ${amount_dt}`,
-    }, 400)
-  }
-
-  const usdValue = Number((amount_dt / DT_PER_USD).toFixed(2))
-
-  const result = await addCredits(userId, amount_dt, "purchase", "pending", {
-    paymentRef: undefined,
-    adminNote: `Purchase intent: ${amount_dt} DT ($${usdValue} AI value)`,
-  })
-
-  return c.json({
-    transaction_id: result.transaction_id,
-    amount_dt,
-    status: "pending",
-    payment_ref: null,
-    message: "Purchase intent recorded. Connect a payment provider to complete the transaction.",
-  }, 201)
-})
+userApi.get("/credits/options", async (c) =>
+  c.json({ packages: CREDIT_PACKAGES, dt_per_usd: DT_PER_USD, instructions: await getPaymentInstructions() }))
 
 userApi.post("/credits/purchase", async (c) => {
   const { userId } = c.var.session
   const body = await c.req.json().catch(() => ({}))
-  let amount_dt = Number(body.amount_dt)
-  if (!amount_dt && body.amount_usd) {
-    amount_dt = Number(body.amount_usd) * DT_PER_USD
+  try {
+    const amount_dt = Number(body?.amount_dt)
+    const { transaction_id, reference } = await requestPurchase(userId, amount_dt, String(body?.reference ?? ""))
+    return c.json({ ok: true, status: "pending", transaction_id, amount_dt, reference }, 201)
+  } catch (err) {
+    if (err instanceof PurchaseError) return c.json({ error: err.code, message: err.message }, err.status)
+    throw err
   }
-
-  if (!isValidPackage(amount_dt)) {
-    return c.json({
-      error: "invalid_amount",
-      message: `amount_dt must be a multiple of 5, between 5 and 10000 DT. Got: ${amount_dt}`,
-    }, 400)
-  }
-
-  const prevSummary = await getUserBillingSummary(userId)
-  const prevBalanceUsd = prevSummary.remaining_credits
-  const creditsAddedUsd = Number((amount_dt / DT_PER_USD).toFixed(2))
-
-  const result = await addCredits(userId, amount_dt, "purchase", "pending", {
-    adminNote: `User top-up purchase demand: ${amount_dt} DT ($${creditsAddedUsd} AI value)`,
-  })
-
-  const currentSummary = await getUserBillingSummary(userId)
-  const visible = await canSeeBalance(userId)
-
-  return c.json({
-    ok: true,
-    status: "pending",
-    message: "Credit purchase demand submitted successfully. Your credits will be added to your wallet once approved by an admin.",
-    receipt: {
-      transaction_id: result.transaction_id,
-      date: new Date().toISOString(),
-      amount_paid_dt: amount_dt,
-      ...(visible ? { credits_added_usd: creditsAddedUsd, previous_balance_usd: prevBalanceUsd, new_balance_usd: prevBalanceUsd } : {}),
-      status: "pending",
-    },
-    billing: visible ? currentSummary : await trial(userId),
-  }, 201)
 })
