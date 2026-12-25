@@ -32,6 +32,8 @@ import { log } from "../lib/logger"
 import { approveDeviceCode } from "./device-auth"
 import { addCredits, WELCOME_CREDITS_DT, WELCOME_DISPLAY_USD } from "../lib/credits"
 import { normalizeEmail, canonicalEmail } from "../lib/email"
+import { langOf } from "../lib/mailer"
+import { TERMS_VERSION } from "../lib/terms"
 import { verifyGoogleIdToken, type GoogleIdTokenClaims } from "../lib/google-token"
 import {
   canGrantWelcomeCredit,
@@ -321,8 +323,8 @@ googleAuth.get("/google/callback", async (c) => {
       } else {
         // Brand-new user — create user with Google identity
         const [newUser] = await sql`
-          INSERT INTO users (email, google_id, avatar_url, role)
-          VALUES (${email}, ${googleId}, ${avatarUrl}, 'user')
+          INSERT INTO users (email, google_id, avatar_url, role, email_verified, verification_required, locale, terms_version, terms_accepted_at)
+          VALUES (${email}, ${googleId}, ${avatarUrl}, 'user', true, true, ${langOf(c.req.header("accept-language"))}, ${TERMS_VERSION}, now())
           RETURNING id
         `
         userId = newUser.id

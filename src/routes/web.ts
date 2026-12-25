@@ -1,141 +1,18 @@
 import { Hono } from "hono"
-import { setCookie, deleteCookie, getCookie } from "hono/cookie"
+import { setCookie, getCookie } from "hono/cookie"
 import { randomBytes } from "node:crypto"
 import { sql } from "../lib/db"
-import { hashPassword, verifyPassword } from "../lib/password"
-import {
-  issueSession,
-  verifySession,
-  getSessionToken,
-  setSessionCookie,
-  clearSessionCookie,
-  revokeSession,
-  SESSION_COOKIE,
-  SESSION_COOKIE_OPTIONS,
-} from "../lib/session"
+import { verifySession, getSessionToken } from "../lib/session"
 import { getActiveUser } from "../lib/active-user"
+import { csrfProtection } from "../middleware/csrf"
 import { requireSession } from "../middleware/session-auth"
 import { layoutHtml, escape } from "../lib/html"
 import { generateApiKey } from "../lib/apikeys"
-import { env } from "../lib/env"
 import { approveDeviceByUserCode, getDeviceRequestByUserCode, recordFailedUserCodeAttempt } from "./device-auth"
 import { formatUserCode, normalizeUserCode, coarseLocationForIp } from "../lib/device-code"
-import { addCredits, WELCOME_CREDITS_DT, WELCOME_DISPLAY_USD } from "../lib/credits"
-import { normalizeEmail } from "../lib/email"
 export const web = new Hono()
 
-// ---------------------------------------------------------------------------
-// Login / signup — plain form posts, no client JS, sets the session cookie
-// and redirects. Distinct from the JSON /v1/auth/* endpoints the CLI could
-// also use if you ever want a scripted signup.
-// ---------------------------------------------------------------------------
-
-web.get("/login", async (c) => {
-  const body = `
-  <div class="center-wrap">
-    <div class="center-card">
-      <div class="brandmark"><span class="mark">z</span>zen-gateway</div>
-      <h1>Log in</h1>
-      <p class="lead">Use the email and password from your account.</p>
-      <form method="POST" action="/login">
-        <input type="email" name="email" placeholder="email" required autocomplete="email">
-        <input type="password" name="password" placeholder="password" required autocomplete="current-password">
-        <button type="submit" class="primary">Log in</button>
-      </form>
-      <div class="switch">No account? <a href="/signup" class="accent">Sign up</a></div>
-    </div>
-  </div>`
-  return c.html(layoutHtml("log in", "", body, { error: c.req.query("error") }))
-})
-
-web.post("/login", async (c) => {
-  const body = await c.req.parseBody()
-  const email = normalizeEmail(String(body.email ?? ""))
-  const password = String(body.password ?? "")
-
-  const rows = await sql`SELECT id, password_hash, role FROM users WHERE lower(email) = ${email}`
-  if (rows.length === 0) return c.redirect("/login?error=invalid+credentials", 303)
-
-  const user = rows[0] as { id: string; password_hash: string; role: "user" | "admin" }
-  const ok = await verifyPassword(password, user.password_hash)
-  if (!ok) return c.redirect("/login?error=invalid+credentials", 303)
-  const activeUser = await getActiveUser(user.id)
-  if (!activeUser) return c.redirect("/login?error=invalid+credentials", 303)
-
-  // The form flow has no TOTP challenge, so it must not issue an admin
-  // session while administrator MFA is required.
-  if (activeUser.role === "admin" && env.ADMIN_MFA_REQUIRED) {
-    return c.redirect("/login?error=mfa+required", 303)
-  }
-
-  const existingToken = getSessionToken(c)
-  if (existingToken) {
-    await revokeSession(existingToken)
-  }
-
-  const session = await issueSession(user.id, activeUser.role)
-  setSessionCookie(c, session.token, activeUser.role)
-
-  const redirectTarget = c.req.query("redirect")
-  if (redirectTarget && redirectTarget.startsWith("/")) {
-    return c.redirect(redirectTarget, 303)
-  }
-
-  return c.redirect(activeUser.role === "admin" ? "/admin2" : "/dashboard", 303)
-})
-
-web.get("/signup", async (c) => {
-  const body = `
-  <div class="center-wrap">
-    <div class="center-card">
-      <div class="brandmark"><span class="mark">z</span>zen-gateway</div>
-      <h1>Create account</h1>
-       <p class="lead">New accounts include $0.50 in AI credits.</p>
-      <form method="POST" action="/signup">
-        <input type="email" name="email" placeholder="email" required autocomplete="email">
-        <input type="password" name="password" placeholder="password (min 8 chars)" required minlength="8" autocomplete="new-password">
-        <button type="submit" class="primary">Sign up</button>
-      </form>
-      <div class="switch">Already have an account? <a href="/login" class="accent">Log in</a></div>
-    </div>
-  </div>`
-  return c.html(layoutHtml("sign up", "", body, { error: c.req.query("error") }))
-})
-
-web.post("/signup", async (c) => {
-  const body = await c.req.parseBody()
-  const email = normalizeEmail(String(body.email ?? ""))
-  const password = String(body.password ?? "")
-
-  if (password.length < 8) return c.redirect("/signup?error=password+too+short", 303)
-
-  const existing = await sql`SELECT id FROM users WHERE lower(email) = ${email}`
-  if (existing.length > 0) return c.redirect("/signup?error=email+already+registered", 303)
-
-  const hash = await hashPassword(password)
-  const [newUser] = await sql`INSERT INTO users (email, password_hash, role) VALUES (${email}, ${hash}, 'user') RETURNING id`
-  await sql`
-    INSERT INTO subscriptions (user_id, tier, status, token_budget_monthly)
-    VALUES (${newUser.id}, 'free', 'active', ${env.DEFAULT_FREE_TOKEN_BUDGET})
-  `
-  await addCredits(newUser.id, WELCOME_CREDITS_DT, "admin_grant", "completed", {
-    adminNote: `Welcome bonus: ${WELCOME_CREDITS_DT} DT granted on signup (displays as $${WELCOME_DISPLAY_USD} to user)`,
-    idempotencyKey: `welcome:${newUser.id}`,
-  })
-
-  const session = await issueSession(newUser.id, "user")
-  setSessionCookie(c, session.token, "user")
-  return c.redirect("/dashboard", 303)
-})
-
-web.post("/logout", async (c) => {
-  const token = getSessionToken(c)
-  if (token) {
-    await revokeSession(token)
-  }
-  clearSessionCookie(c)
-  return c.redirect("/login", 303)
-})
+web.use("/dashboard/*", csrfProtection())
 
 // ---------------------------------------------------------------------------
 // Dashboard — a logged-in user's own tier, usage, and API keys
@@ -358,7 +235,7 @@ web.post("/device/approve", async (c) => {
   const token = getSessionToken(c)
   const session = token ? await verifySession(token) : null
   if (!session) {
-    return c.redirect("/login?error=authentication_required", 303)
+    return c.redirect("/login?error=login_required_for_device", 303)
   }
 
   const body = await c.req.parseBody()
@@ -379,7 +256,7 @@ web.post("/device/approve", async (c) => {
   setCookie(c, "zen_device_csrf", "", { path: "/", maxAge: 0 })
 
   const activeUser = await getActiveUser(session.userId)
-  if (!activeUser) return c.redirect("/login?error=authentication_required", 303)
+  if (!activeUser) return c.redirect("/login?error=login_required_for_device", 303)
 
   const rawCode = String(body.user_code ?? "")
   const ok = await approveDeviceByUserCode(rawCode, session.userId)

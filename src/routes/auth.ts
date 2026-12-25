@@ -21,6 +21,8 @@ import { normalizeEmail, canonicalEmail, isDisposableDomain } from "../lib/email
 import { getActiveUser, invalidateActiveUserCache } from "../lib/active-user"
 import { checkMfaCode, enableMfa, mfaError, setupMfa, type MfaFailure } from "../lib/mfa"
 import { audit, actorEmailFor } from "../lib/audit"
+import { langOf, notify, pretend, siteUrl, type Lang } from "../lib/mailer"
+import { TERMS_VERSION } from "../lib/terms"
 import {
   issueEmailVerificationToken,
   verifyEmailToken,
@@ -54,6 +56,22 @@ import { getClientIp } from "../lib/client-ip"
 
 function getRequestId(c: Context): string {
   return c.get("requestId") ?? c.req.header("x-request-id") ?? `req-${Date.now()}`
+}
+
+/** 429 for every authentication route. `error` keeps its older value for
+ * existing clients; `code` is the stable one from docs/api-errors.md. */
+function tooMany(c: Context, retryAfterMs: number | undefined, message: string) {
+  c.header("Retry-After", String(Math.max(1, Math.ceil((retryAfterMs ?? 1000) / 1000))))
+  return c.json({ error: "too_many_requests", code: "rate_limited", message, retry_after_ms: retryAfterMs }, 429)
+}
+
+function mailFailed(c: Context) {
+  return c.json({ error: "email_not_sent", message: "We could not send the email. Please try again in a few minutes." }, 503)
+}
+
+async function sendVerification(userId: string, email: string, lang: Lang): Promise<boolean> {
+  const token = await issueEmailVerificationToken(userId)
+  return notify(email, { kind: "verify", url: `${siteUrl()}/verify-email?token=${encodeURIComponent(token)}` }, lang)
 }
 
 function refuseMfa(c: Context, failure: MfaFailure) {
@@ -99,11 +117,7 @@ auth.post("/signup", async (c) => {
   // --- IP rate limit (check before parsing body to save work) ---
   const ipRl = await checkAuthRateLimit("signup", "ip", ip, true)
   if (!ipRl.allowed) {
-    return c.json(
-      { error: "too_many_requests", message: "Too many signup attempts from this IP. Please try again later.",
-        retry_after_ms: ipRl.retryAfterMs },
-      429,
-    )
+    return tooMany(c, ipRl.retryAfterMs, "Too many signup attempts from this IP. Please try again later.")
   }
 
   const body = await c.req.json().catch(() => null)
@@ -115,6 +129,8 @@ auth.post("/signup", async (c) => {
 
   const email = normalizeEmail(parsed.data.email)
   const { password } = parsed.data
+  const lang = langOf(c.req.header("accept-language"), typeof body?.lang === "string" ? body.lang : undefined)
+  const accepted = body?.accept_terms === true
 
   // --- Disposable email block (also handled by risk scorer, but reject immediately) ---
   if (isDisposableDomain(email)) {
@@ -159,11 +175,7 @@ auth.post("/signup", async (c) => {
   // --- Email-level rate limit ---
   const emailRl = await checkAuthRateLimit("signup", "email", email, false)
   if (!emailRl.allowed) {
-    return c.json(
-      { error: "too_many_requests", message: "Too many signup attempts. Please try again later.",
-        retry_after_ms: emailRl.retryAfterMs },
-      429,
-    )
+    return tooMany(c, emailRl.retryAfterMs, "Too many signup attempts. Please try again later.")
   }
 
   // --- Duplicate check (existing normalized OR canonical email) ---
@@ -173,8 +185,9 @@ auth.post("/signup", async (c) => {
   try {
     const pwHash = await hashPassword(password)
     const rows = await withDbResilience(() => sql`
-      INSERT INTO users (email, canonical_email, password_hash, role, status, email_verified)
-      VALUES (${email}, ${canonical}, ${pwHash}, 'user', 'active', false)
+      INSERT INTO users (email, canonical_email, password_hash, role, status, email_verified, verification_required, locale, terms_version, terms_accepted_at)
+      VALUES (${email}, ${canonical}, ${pwHash}, 'user', 'active', false, true, ${lang},
+              ${accepted ? TERMS_VERSION : null}, ${accepted ? new Date() : null})
       ON CONFLICT DO NOTHING
       RETURNING id
     `)
@@ -252,13 +265,7 @@ auth.post("/signup", async (c) => {
   const emailTombstone = risk.emailAlreadyGranted
   const willGrantWelcome = grantOk && !canonicalAlreadyGranted && !deviceTombstone && !emailTombstone && risk.level === "low"
 
-  // --- Issue email verification token and "send" it ---
-  const verifyToken = await issueEmailVerificationToken(newUser.id)
-  const verifyUrl = `${env.APP_URL}/verify-email?token=${encodeURIComponent(verifyToken)}`
-
-  // NOTE: In production, send an actual email here.
-  // For now, log to server console only (never returned to client).
-  console.info(`[auth] email verification link for ${email}: ${verifyUrl}`)
+  const sent = await sendVerification(newUser.id, email, lang)
 
   // --- Issue session (but no welcome credits yet — granted on email verify) ---
   const session = await issueSession(newUser.id, "user", { ip, ua: c.req.header("user-agent") })
@@ -297,6 +304,7 @@ auth.post("/signup", async (c) => {
   const response: Record<string, unknown> = {
     message: "account created",
     email_verification_required: true,
+    email_sent: sent,
   }
   // Medium risk: tell the user they can unlock the free trial
   if (risk.level === "medium") {
@@ -318,7 +326,7 @@ auth.post("/verify-email", async (c) => {
   // Rate limit verify-email endpoint per IP
   const ipRl = await checkAuthRateLimit("verify_email", "ip", ip, true)
   if (!ipRl.allowed) {
-    return c.json({ error: "too_many_requests", retry_after_ms: ipRl.retryAfterMs }, 429)
+    return tooMany(c, ipRl.retryAfterMs, "Too many attempts. Please try again later.")
   }
 
   const body = await c.req.json().catch(() => null)
@@ -395,6 +403,35 @@ auth.post("/verify-email", async (c) => {
   return c.json({ ok: true, message: "Email verified. Welcome credits have been applied.", welcome_bonus_display_usd: WELCOME_DISPLAY_USD })
 })
 
+// ---------------------------------------------------------------------------
+// POST /verify-email/resend  — by session, or by address without one
+// ---------------------------------------------------------------------------
+
+auth.post("/verify-email/resend", async (c) => {
+  const ip = getClientIp(c)
+  const body = await c.req.json().catch(() => null)
+  const token = getSessionToken(c)
+  const session = token ? await verifySession(token) : null
+  const given = typeof body?.email === "string" ? normalizeEmail(body.email) : ""
+  if (!session && !given) return c.json({ error: "invalid_request", message: "Email required" }, 400)
+
+  const [user] = await withDbResilience(() => sql`
+    SELECT id, email, email_verified, locale FROM users
+    WHERE status = 'active' AND ${session ? sql`id = ${session.userId}` : sql`lower(email) = ${given}`} LIMIT 1
+  `)
+  for (const [type, value] of [["ip", ip], ["email", user?.email ?? given]] as const) {
+    const rl = await checkAuthRateLimit("email_resend", type, value, true)
+    if (!rl.allowed) return tooMany(c, rl.retryAfterMs, "Too many emails requested. Please try again later.")
+  }
+
+  if (session && user?.email_verified) return c.json({ message: "This address is already verified.", already_verified: true })
+  const sent = user && !user.email_verified
+    ? await sendVerification(user.id, user.email, langOf(user.locale, user.locale))
+    : await pretend()
+  if (!sent) return mailFailed(c)
+  return c.json({ message: "If this address needs verification, a new link has been sent." })
+})
+
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1).max(256),
@@ -409,11 +446,7 @@ auth.post("/login", async (c) => {
   // --- IP rate limit first (before parsing body) ---
   const ipRl = await checkAuthRateLimit("login", "ip", ip, true)
   if (!ipRl.allowed) {
-    return c.json(
-      { error: "too_many_requests", message: "Too many login attempts. Please try again later.",
-        retry_after_ms: ipRl.retryAfterMs },
-      429,
-    )
+    return tooMany(c, ipRl.retryAfterMs, "Too many login attempts. Please try again later.")
   }
 
   const body = await c.req.json().catch(() => null)
@@ -432,11 +465,7 @@ auth.post("/login", async (c) => {
   if (!emailRl.allowed) {
     // Still run dummy verify so timing is indistinguishable
     await verifyDummyPassword(password)
-    return c.json(
-      { error: "too_many_requests", message: "Too many login attempts. Please try again later.",
-        retry_after_ms: emailRl.retryAfterMs },
-      429,
-    )
+    return tooMany(c, emailRl.retryAfterMs, "Too many login attempts. Please try again later.")
   }
 
   const rows = await withDbResilience(() => sql`SELECT id, email, password_hash, role, status FROM users WHERE lower(email) = ${email}`)
@@ -665,7 +694,7 @@ auth.post("/password-reset/request", async (c) => {
   // Rate limit by IP
   const ipRl = await checkAuthRateLimit("password_reset", "ip", ip, true)
   if (!ipRl.allowed) {
-    return c.json({ error: "too_many_requests", retry_after_ms: ipRl.retryAfterMs }, 429)
+    return tooMany(c, ipRl.retryAfterMs, "Too many attempts. Please try again later.")
   }
 
   const body = await c.req.json().catch(() => null)
@@ -678,19 +707,19 @@ auth.post("/password-reset/request", async (c) => {
   const email = normalizeEmail(emailRaw)
 
   // Rate limit by email too
-  await checkAuthRateLimit("password_reset", "email", email, true)
+  const emailRl = await checkAuthRateLimit("password_reset", "email", email, true)
+  if (!emailRl.allowed) return tooMany(c, emailRl.retryAfterMs, "Too many reset requests. Please try again later.")
 
   const rows = await withDbResilience(() => sql`
-    SELECT id FROM users WHERE lower(email) = ${email} LIMIT 1
+    SELECT id FROM users WHERE lower(email) = ${email} AND status = 'active' LIMIT 1
   `)
+  const lang = langOf(c.req.header("accept-language"), typeof body?.lang === "string" ? body.lang : undefined)
 
   if (rows.length > 0) {
     const userId = rows[0].id
     const resetToken = await issuePasswordResetToken(userId)
-    const resetUrl = `${env.APP_URL}/reset-password?token=${encodeURIComponent(resetToken)}`
-
-    // NOTE: In production, send an actual email here.
-    console.info(`[auth] password reset link for ${email}: ${resetUrl}`)
+    const url = `${siteUrl()}/reset-password?token=${encodeURIComponent(resetToken)}`
+    const sent = await notify(email, { kind: "reset", url }, lang)
 
     await audit({
       actorId: userId,
@@ -699,7 +728,11 @@ auth.post("/password-reset/request", async (c) => {
       resource: "auth",
       ip,
       requestId: reqId,
+      ...(sent ? {} : { result: "failure" as const }),
     })
+    if (!sent) return mailFailed(c)
+  } else if (!(await pretend())) {
+    return mailFailed(c)
   }
 
   // Always same response — non-enumerable
@@ -717,7 +750,7 @@ auth.post("/password-reset/confirm", async (c) => {
 
   const ipRl = await checkAuthRateLimit("password_reset", "ip", ip, true)
   if (!ipRl.allowed) {
-    return c.json({ error: "too_many_requests", retry_after_ms: ipRl.retryAfterMs }, 429)
+    return tooMany(c, ipRl.retryAfterMs, "Too many attempts. Please try again later.")
   }
 
   const body = await c.req.json().catch(() => null)

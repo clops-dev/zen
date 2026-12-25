@@ -3,6 +3,7 @@ import { auth } from "./routes/auth"
 import { deviceAuth } from "./routes/device-auth"
 import { gateway } from "./routes/gateway"
 import { web } from "./routes/web"
+import { account } from "./routes/account"
 import { adminApi } from "./routes/admin-api"
 import { googleAuth } from "./routes/google-auth"
 import { userApi } from "./routes/user-api"
@@ -155,6 +156,7 @@ app.route("/user-api", userApi)
 // device-pair page). The previous SSR admin surface at /admin was a
 // quick prototype — we removed it in favour of the React SPA at /admin2,
 // so redirect any old /admin bookmarks to the new surface.
+app.route("/", account)
 app.route("/", web)
 
 // Legacy /admin redirects to the new SPA. Both `/admin` and `/admin/*`

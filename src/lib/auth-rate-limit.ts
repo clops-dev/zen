@@ -25,7 +25,7 @@ export interface RateLimitResult {
   attemptsRemaining?: number
 }
 
-export type RateLimitEndpoint = "signup" | "login" | "verify_email" | "password_reset" | "device_start"
+export type RateLimitEndpoint = "signup" | "login" | "verify_email" | "password_reset" | "device_start" | "email_resend"
 
 const WINDOW_MS = 15 * 60 * 1000 // 15-minute sliding window
 
@@ -55,6 +55,11 @@ function getThreshold(endpoint: RateLimitEndpoint): { lockoutAfter: number; lock
       return {
         lockoutAfter: Number(process.env.AUTH_RL_RESET_LOCKOUT_AFTER ?? 5),
         lockoutMs: Number(process.env.AUTH_RL_RESET_LOCKOUT_MS ?? 30 * 60 * 1000),
+      }
+    case "email_resend":
+      return {
+        lockoutAfter: Number(process.env.AUTH_RL_RESEND_LOCKOUT_AFTER ?? 4),
+        lockoutMs: Number(process.env.AUTH_RL_RESEND_LOCKOUT_MS ?? 15 * 60 * 1000),
       }
     case "device_start":
       return {
