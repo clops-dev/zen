@@ -219,7 +219,7 @@ adminApi.get("/users", async (c) => {
              COALESCE(f.flag_reason, '') AS risk_flags,
              COALESCE(cr.purchased_dt, 0) AS credits_purchased_dt,
              COALESCE(cr.usage_cost, 0) AS usage_cost,
-             COALESCE(cr.remaining_dt, 0) AS remaining_credits_dt
+             COALESCE((SELECT balance_dt FROM user_credits WHERE user_id = u.id), 0) AS remaining_credits_dt
         FROM users u
         LEFT JOIN subscriptions s ON s.user_id = u.id
         LEFT JOIN LATERAL (
@@ -235,8 +235,7 @@ adminApi.get("/users", async (c) => {
         LEFT JOIN flagged_accounts f ON f.user_id = u.id AND f.status = 'pending'
         LEFT JOIN LATERAL (
           SELECT COALESCE(sum(amount_dt) FILTER (WHERE type IN ('purchase', 'admin_grant') AND status = 'completed'), 0) AS purchased_dt,
-                 COALESCE(sum(amount_dt) FILTER (WHERE type = 'usage' AND status = 'completed'), 0) / ${DT_PER_USD} AS usage_cost,
-                 COALESCE(sum(amount_dt) FILTER (WHERE status = 'completed'), 0) AS remaining_dt
+                 COALESCE(sum(amount_dt) FILTER (WHERE type = 'usage' AND status = 'completed'), 0) / ${DT_PER_USD} AS usage_cost
             FROM credit_transactions WHERE user_id = u.id
         ) cr ON true
        WHERE (${search} = '' OR u.email ILIKE ${"%" + search + "%"})

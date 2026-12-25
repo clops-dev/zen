@@ -493,15 +493,16 @@ export async function getUserBillingSummary(userId: string): Promise<UserBilling
       COALESCE(SUM(output_tokens), 0) AS output_tokens,
       COALESCE(SUM(cost_usd), 0) AS total_usage_cost
     FROM ai_requests
-    WHERE user_id = ${userId} AND status = 'success'
+    WHERE user_id = ${userId} AND (status = 'success' OR cost_usd > 0)
   `)
 
   const total_credits_purchased_dt = Number(purchasedRow?.total_dt ?? 0)
   const total_credits_purchased = Number((total_credits_purchased_dt / DT_PER_USD).toFixed(6))
   const total_usage_cost = Number(Number(usageRow?.total_usage_cost ?? 0).toFixed(6))
-  const remaining_credits = Number(Math.max(-9999, total_credits_purchased - total_usage_cost).toFixed(6))
-  const remaining_credits_dt = Number((remaining_credits * DT_PER_USD).toFixed(4))
-  
+  // The balance the gateway enforces, not a second calculation that can drift.
+  const remaining_credits_dt = (await getBalance(userId)).balance_dt
+  const remaining_credits = Number((remaining_credits_dt / DT_PER_USD).toFixed(6))
+
   const total_requests = Number(usageRow?.total_requests ?? 0)
   const input_tokens = Number(usageRow?.input_tokens ?? 0)
   const output_tokens = Number(usageRow?.output_tokens ?? 0)
@@ -539,7 +540,7 @@ export async function getAdminBillingOverview(): Promise<AdminBillingOverview> {
   `)
   const [costRow] = await withDbResilience(() => sql`
     SELECT COALESCE(SUM(cost_usd), 0) AS total_cost
-    FROM ai_requests WHERE status = 'success'
+    FROM ai_requests
   `)
   const [userCountRow] = await withDbResilience(() => sql`
     SELECT COUNT(*) AS total_users FROM users

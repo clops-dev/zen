@@ -239,7 +239,7 @@ userApi.get("/usage/daily", async (c) => {
       SUM(cost_usd)      AS cost_usd
     FROM ai_requests
     WHERE user_id = ${userId}
-      AND status = 'success'
+      AND (status = 'success' OR cost_usd > 0)
       AND created_at >= now() - (${days} || ' days')::interval
     GROUP BY day
     ORDER BY day ASC
