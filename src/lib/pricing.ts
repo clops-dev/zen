@@ -46,6 +46,8 @@ export function calcCost(
   const outputCost = (outTokens / 1_000_000) * outPrice
   const totalCost = inputCost + outputCost + flatFee
 
-  return Number(totalCost.toFixed(8))
+  // The ledger stores 8 decimals. A positive cost must not round down to free.
+  if (totalCost <= 0) return 0
+  return Math.max(0.00000001, Number(totalCost.toFixed(8)))
 }
 
