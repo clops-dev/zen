@@ -35,6 +35,7 @@ import { log } from "../lib/logger"
 import { recordRequestMetrics, recordStageMs } from "../lib/metrics"
 import { getActiveUserDetailed } from "../lib/active-user"
 import { getClientIp } from "../lib/client-ip"
+import { embeddedImage } from "../lib/message-normalizer"
 import { reevaluateDeviceSignal } from "../lib/abuse-signals"
 import { apiError, outOfCredits, topUpUrl } from "../lib/api-error"
 import { siteUrl } from "../lib/mailer"
@@ -416,6 +417,10 @@ async function complete(c: Context, held: Held): Promise<Response> {
     })
   }
   const { messages, stream, max_tokens, temperature, tools, tool_choice } = parsed.data
+  const parts = messages.flatMap((m) => (Array.isArray(m.content) ? (m.content as any[]) : []))
+  if (parts.some((part) => part.type === "image" || (part.type === "image_url" && !embeddedImage(part)))) {
+    return apiError(c, 400, "invalid_image", "Pictures must be sent inside the request, as a base64 data URL. Links to pictures are not supported.")
+  }
   const maxOutputTokens = max_tokens ?? 16384
 
   if (activeUser.role !== "admin" && !(await isCustomerModel(parsed.data.model))) {

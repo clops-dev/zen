@@ -26,6 +26,7 @@ Every error of `/v1/chat/completions` and of the other `/v1` endpoints that take
 | Account could not be checked | 503 | `account_unavailable` | `retry_after` | Retry. The key is not to blame |
 | Conversation really too long | 413 | `context_length_exceeded` | `suggested_action`, `required_tokens`, `largest_context_window` | Compact the conversation |
 | Body is not valid | 400 | `invalid_payload` | `details` | Fix the request |
+| Picture sent as a link, or not a picture | 400 | `invalid_image` | | Send the picture as a base64 data URL |
 | Unknown model | 404 | `model_not_found` | | Use `zen/auto` |
 | Tools or images not supported | 400 | `unsupported_capability` | `missing_capabilities` | Remove them, or change the model |
 | The provider rejected the request | 400 or 422 | `upstream_rejected_request` | `classification` | Fix the request |

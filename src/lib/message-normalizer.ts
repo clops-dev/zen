@@ -24,6 +24,17 @@ function extractText(content: unknown): string {
   return ""
 }
 
+/** The picture held by an OpenAI `image_url` part, or null when it is a link or not a picture.
+ * Links are not followed: the AI SDK would download them from this server, which would let a
+ * customer reach addresses inside our network. */
+export function embeddedImage(part: any): { data: string; mediaType: string } | null {
+  const url = typeof part?.image_url === "string" ? part.image_url : part?.image_url?.url
+  if (typeof url !== "string") return null
+  const head = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(url.slice(0, 100))
+  if (!head || url.length === head[0].length) return null
+  return { data: url.slice(head[0].length), mediaType: head[1]!.toLowerCase() }
+}
+
 /** Normalize incoming messages into the shape the AI SDK / OpenAI-compatible
  * providers will accept.
  *
@@ -68,7 +79,8 @@ export function normalizeMessages(messages: any[]): { system?: string, nonSystem
         } else {
           newContent = newContent.map((part: any) => {
             if (typeof part === "string") return { type: "text", text: part }
-            return part
+            const image = part?.type === "image_url" ? embeddedImage(part) : null
+            return image ? { type: "image", image: image.data, mediaType: image.mediaType } : part
           })
         }
       }

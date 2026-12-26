@@ -179,6 +179,29 @@ describe("error contract", () => {
     }
   })
 
+  test("a picture inside the request reaches the provider, a link to one is refused", async () => {
+    const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    const ask = (url: string) => ({ messages: [{ role: "user", content: [{ type: "text", text: "what is this" }, { type: "image_url", image_url: { url } }] }] })
+    const user = await db.seedUser()
+    for (const stream of [false, true]) {
+      fake.use(stream ? "ok_stream" : "ok_nonstream")
+      const res = await chat(user.rawApiKey, stream, ask(`data:image/png;base64,${pixel}`))
+      await res.text()
+      expect(res.status).toBe(200)
+      const sent = fake.lastRequest()!.body as { messages: { content: unknown }[] }
+      expect(sent.messages.at(-1)!.content).toEqual([
+        { type: "text", text: "what is this" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${pixel}` } },
+      ])
+      const before = fake.requests.length
+      // The gateway must never open an address chosen by a customer
+      for (const url of ["http://169.254.169.254/latest/meta-data", "https://example.com/a.png", "file:///etc/passwd", "data:text/html;base64,AAAA"]) {
+        await check(await chat(user.rawApiKey, stream, ask(url)), 400, "invalid_image")
+      }
+      expect(fake.requests.length).toBe(before)
+    }
+  })
+
   test("G-23: images fit, larger bodies are refused before they are read", async () => {
     const user = await db.seedUser()
     const image = (bytes: number) => ({
