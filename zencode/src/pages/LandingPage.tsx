@@ -137,9 +137,9 @@ export const LandingPage = () => {
             <div className="inline-flex px-3 py-1 bg-brand/10 border border-brand/30 rounded-full mb-4"><span className="text-[10px] font-bold uppercase tracking-widest text-brand">GET STARTED</span></div>
             <h2 className="text-3xl lg:text-4xl font-bold tracking-tight">From zero to <span className="text-brand">first prompt</span></h2>
           </div>
-          <div className="grid gap-5">
+          <div className="grid grid-cols-1 gap-5">
             {[{ title: 'VS Code extension', items: EXTENSION, page: PAGES.extension }, { title: 'Command line', items: CLI, page: PAGES.cli }].map((way) => (
-              <div key={way.title} className="grid gap-5">
+              <div key={way.title} className="grid grid-cols-1 gap-5">
                 <h3 className="text-xl font-bold mt-4">{way.title}</h3>
                 {way.items.map((step, i) => (
                   <Card key={step.title} className="p-5">
