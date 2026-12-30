@@ -359,9 +359,9 @@ ${NAV.map((item) => `<a href="${PORTAL}/${item}${kept}"${item === slug ? ' aria-
 
 NAV.forEach((slug) => pages.get(`${PORTAL}/${slug}`, (c) => show(c, slug)))
 
-const FILES = ["nezcode-icon.svg", "nezcode-wordmark-for-dark.svg"]
+const FILES = ["nezcode-icon.svg", "nezcode-wordmark-for-dark.svg", "screenshot-code.png", "screenshot-diff.png"]
 const image = (name: string) =>
-  new Response(Bun.file(new URL(`../assets/${name}`, import.meta.url)), { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } })
+  new Response(Bun.file(new URL(`../assets/${name}`, import.meta.url)), { headers: { "content-type": name.endsWith(".png") ? "image/png" : "image/svg+xml", "cache-control": "public, max-age=86400" } })
 FILES.forEach((name) => pages.get(`${PORTAL}/brand/${name}`, () => image(name)))
 pages.get("/favicon.ico", () => image("nezcode-icon.svg"))
 

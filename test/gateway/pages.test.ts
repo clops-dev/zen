@@ -50,6 +50,13 @@ describe("public pages", () => {
     }
   })
 
+  test("the pictures of the extension page are served as pictures", async () => {
+    for (const [name, type] of [["screenshot-code.png", "image/png"], ["screenshot-diff.png", "image/png"], ["nezcode-icon.svg", "image/svg+xml"]]) {
+      const res = await get(`/nezcode/brand/${name}`)
+      expect([name, res.status, res.headers.get("content-type")]).toEqual([name!, 200, type!])
+    }
+  })
+
   test("old addresses lead to the new ones and stay on this site", async () => {
     const cases = [["/zencode", "/nezcode"], ["/zencode/app/credits?a=1", "/nezcode/app/credits?a=1"], ["/zencode//evil.example", "/nezcode//evil.example"], ["/terms", "/nezcode/terms"], ["/privacy", "/nezcode/privacy"]]
     for (const [from, to] of cases) {
