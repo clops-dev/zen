@@ -586,6 +586,8 @@ export async function getUserBillingSummary(userId: string): Promise<UserBilling
 }
 
 export interface AdminBillingOverview {
+  /** Paid by customers. The totals below also count the credits given for free. */
+  paid_dt: number
   total_credit_sales_dt: number
   total_credits_sold_usd: number
   total_ai_usage_cost_usd: number
@@ -595,7 +597,7 @@ export interface AdminBillingOverview {
 
 export async function getAdminBillingOverview(): Promise<AdminBillingOverview> {
   const [salesRow] = await withDbResilience(() => sql`
-    SELECT COALESCE(SUM(amount_dt), 0) AS total_dt
+    SELECT COALESCE(SUM(amount_dt), 0) AS total_dt, COALESCE(SUM(amount_dt) FILTER (WHERE type = 'purchase'), 0) AS paid_dt
     FROM credit_transactions
     WHERE type IN ('purchase', 'admin_grant') AND status = 'completed' AND amount_dt > 0
   `)
@@ -614,6 +616,7 @@ export async function getAdminBillingOverview(): Promise<AdminBillingOverview> {
   const total_users = Number(userCountRow?.total_users ?? 0)
 
   return {
+    paid_dt: Number(salesRow?.paid_dt ?? 0),
     total_credit_sales_dt,
     total_credits_sold_usd,
     total_ai_usage_cost_usd,

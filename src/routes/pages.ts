@@ -6,7 +6,7 @@
  * The privacy page describes what the code really does. Change it with the code.
  */
 import { Hono, type Context } from "hono"
-import { layoutHtml, escape, LOGO } from "../lib/html"
+import { layoutHtml, escape, LOGO, themeButton } from "../lib/html"
 import { langOf, type Lang } from "../lib/mailer"
 import { DEFAULT_MODEL, HOME, NAME, PORTAL, SELLER_NAME, SUPPORT_EMAIL } from "../lib/brand"
 import { TERMS_VERSION } from "../lib/terms"
@@ -85,6 +85,7 @@ ${table(["Command", "What it does"],
     title: "Install the VS Code extension",
     body: `
 <p>You need Windows on an x64 computer and Visual Studio Code. The extension includes everything it needs: do not install the command line for it.</p>
+<img class="shot" src="${PORTAL}/brand/screenshot-code.png" width="1805" height="1023" alt="${NAME} in the side bar of VS Code, next to the file it has just corrected">
 <h2>1. Install</h2>
 <p>In VS Code, open Extensions, search for <strong>${NAME}</strong> and check that the publisher is <code>nezcode</code>. Or run:</p>${code(EDITOR)}
 <h2>2. Sign in</h2><p>Open ${NAME} from the bar on the side, select Sign in, then approve this computer in your browser.</p>
@@ -232,6 +233,7 @@ ${table(["Commande", "Rôle"],
     title: "Installer l'extension VS Code",
     body: `
 <p>Il faut Windows sur un ordinateur x64 et Visual Studio Code. L'extension contient tout ce dont elle a besoin : n'installez pas la ligne de commande pour elle.</p>
+<img class="shot" src="${PORTAL}/brand/screenshot-code.png" width="1805" height="1023" alt="${NAME} dans la barre latérale de VS Code, à côté du fichier qu'il vient de corriger">
 <h2>1. Installer</h2>
 <p>Dans VS Code, ouvrez Extensions, cherchez <strong>${NAME}</strong> et vérifiez que l'éditeur est <code>nezcode</code>. Ou lancez :</p>${code(EDITOR)}
 <h2>2. Se connecter</h2><p>Ouvrez ${NAME} depuis la barre latérale, choisissez Se connecter, puis autorisez cet ordinateur dans votre navigateur.</p>
@@ -325,14 +327,17 @@ ${list("Enfreindre la loi, ou nuire à d'autres personnes ou systèmes", "Contou
 }
 
 const STYLE = `<style>
-.doc{max-width:820px;margin:0 auto;padding:28px 20px 64px;line-height:1.65}
-.doc header{display:flex;flex-wrap:wrap;gap:14px 18px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:28px;font-size:13px}
-.doc header a[aria-current]{color:var(--text);font-weight:600}.doc .spacer{flex:1}
-.doc h1{font-size:28px;margin:0 0 16px}.doc h2{font-size:18px;margin:32px 0 8px}
-.doc a{color:var(--accent)}.doc li{margin:6px 0}.doc code{font-family:monospace;overflow-wrap:anywhere}
-.doc .code{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;font-family:monospace}
+.doc header{border-bottom:1px solid var(--line)}
+.doc header>div{max-width:1120px;margin:0 auto;padding:14px 20px;display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;font-size:15px}
+.doc header a{color:var(--muted)}.doc header a:hover,.doc header a[aria-current]{color:var(--text)}
+.doc header a[aria-current]{font-weight:600}.doc header a[aria-label]{margin-right:10px}.doc .spacer{flex:1}
+.doc main{max-width:780px;padding:44px 20px 80px;line-height:1.65}
+.doc h1{font-size:clamp(32px,5vw,44px);margin:0 0 22px}.doc h2{font-size:22px;margin:40px 0 10px}
+.doc main a{color:var(--accent-text);text-decoration:underline;text-underline-offset:3px}.doc li{margin:6px 0}.doc code{overflow-wrap:anywhere}
+.doc .code{background:#141417;color:#f5f5f6;border-radius:10px;padding:14px 16px;overflow-x:auto;font:15px/1.6 ui-monospace,"Cascadia Code",Consolas,monospace}
 .doc .scroll{overflow-x:auto}.doc td{vertical-align:top}
-.doc .draft{border:1px solid var(--accent);border-radius:8px;padding:12px 14px}
+.doc .shot{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line-strong);margin:0 0 28px}
+.doc .draft{background:var(--panel-2);border-radius:10px;padding:14px 16px}
 </style>`
 
 const NAV: Slug[] = ["docs", "extension", "cli", "support", "privacy", "terms"]
@@ -351,17 +356,18 @@ function show(c: Context, slug: Slug) {
   c.header("Vary", "Accept-Language")
   c.header("Content-Language", lang)
   return c.html(layoutHtml(page.title, "", `${STYLE}<div class="doc">
-<header><a href="${PORTAL}" aria-label="${NAME}">${LOGO}</a>
+<header><div><a href="${PORTAL}" aria-label="${NAME}">${LOGO}</a>
 ${NAV.map((item) => `<a href="${PORTAL}/${item}${kept}"${item === slug ? ' aria-current="page"' : ""}>${escape(LABELS[lang][item])}</a>`).join("\n")}
-<span class="spacer"></span><a href="?lang=${other}" hreflang="${other}" lang="${other}">${other === "fr" ? "Français" : "English"}</a></header>
+<span class="spacer"></span><a href="?lang=${other}" hreflang="${other}" lang="${other}">${other === "fr" ? "Français" : "English"}</a>${themeButton(lang === "fr" ? "Clair ou sombre" : "Light or dark")}</div></header>
 <main><h1>${escape(page.title)}</h1>${body}</main></div>`, { lang }))
 }
 
 NAV.forEach((slug) => pages.get(`${PORTAL}/${slug}`, (c) => show(c, slug)))
 
-const FILES = ["nezcode-icon.svg", "nezcode-wordmark-for-dark.svg", "screenshot-code.png", "screenshot-diff.png"]
+const TYPES: Record<string, string> = { svg: "image/svg+xml", png: "image/png", js: "text/javascript; charset=utf-8", woff2: "font/woff2" }
+const FILES = ["nezcode-icon.svg", "nezcode-wordmark-for-dark.svg", "nezcode-wordmark-for-light.svg", "screenshot-code.png", "screenshot-diff.png", "theme.js", "instrument-sans.woff2"]
 const image = (name: string) =>
-  new Response(Bun.file(new URL(`../assets/${name}`, import.meta.url)), { headers: { "content-type": name.endsWith(".png") ? "image/png" : "image/svg+xml", "cache-control": "public, max-age=86400" } })
+  new Response(Bun.file(new URL(`../assets/${name}`, import.meta.url)), { headers: { "content-type": TYPES[name.split(".").pop()!]!, "cache-control": "public, max-age=86400" } })
 FILES.forEach((name) => pages.get(`${PORTAL}/brand/${name}`, () => image(name)))
 pages.get("/favicon.ico", () => image("nezcode-icon.svg"))
 

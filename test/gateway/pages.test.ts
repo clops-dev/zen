@@ -51,10 +51,24 @@ describe("public pages", () => {
   })
 
   test("the pictures of the extension page are served as pictures", async () => {
-    for (const [name, type] of [["screenshot-code.png", "image/png"], ["screenshot-diff.png", "image/png"], ["nezcode-icon.svg", "image/svg+xml"]]) {
+    for (const [name, type] of [["screenshot-code.png", "image/png"], ["screenshot-diff.png", "image/png"], ["nezcode-icon.svg", "image/svg+xml"], ["nezcode-wordmark-for-dark.svg", "image/svg+xml"], ["nezcode-wordmark-for-light.svg", "image/svg+xml"], ["instrument-sans.woff2", "font/woff2"]]) {
       const res = await get(`/nezcode/brand/${name}`)
       expect([name, res.status, res.headers.get("content-type")]).toEqual([name!, 200, type!])
     }
+  })
+
+  test("each page has the logo of both themes and follows the chosen theme", async () => {
+    for (const path of ["/nezcode/docs", "/nezcode/extension", "/login", "/signup"]) {
+      const res = await get(path)
+      const html = await res.text()
+      expect([path, res.status]).toEqual([path, 200])
+      for (const part of ["nezcode-wordmark-for-light.svg", "nezcode-wordmark-for-dark.svg", 'src="/nezcode/brand/theme.js"']) expect([path, part, html.includes(part)]).toEqual([path, part, true])
+      if (path.startsWith("/nezcode/")) expect(html).toContain("data-theme-toggle")
+      expect(html).not.toMatch(/fonts\.(googleapis|gstatic)\.com|<script>/)
+    }
+    const script = await get("/nezcode/brand/theme.js")
+    expect(script.status).toBe(200)
+    expect(script.headers.get("content-type")).toMatch(/^(text|application)\/javascript/)
   })
 
   test("old addresses lead to the new ones and stay on this site", async () => {

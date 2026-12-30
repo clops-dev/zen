@@ -85,6 +85,20 @@ describe("purchase", () => {
     expect(await json(buy(cookie, 30, "VIR 2026-001"))).toMatchObject({ error: "reference_already_used" })
   })
 
+  test("the back office does not count gifts and waiting payments as paid", async () => {
+    const overview = () => json(call(admin, "/admin-api/billing"))
+    const before = await overview()
+    const user = await db.seedUser({ creditsDt: 45 })
+    const cookie = await session(user)
+    expect((await buy(cookie, 30, "PAID-1")).ok).toBe(true)
+    expect((await overview()).paid_dt).toBe(before.paid_dt)
+    const [row] = await db.sql`SELECT id FROM credit_transactions WHERE payment_ref = 'PAID-1'`
+    expect((await decide(row!.id, "confirm")).status).toBe(200)
+    const after = await overview()
+    expect(after.paid_dt).toBe(before.paid_dt + 30)
+    expect(after.total_credit_sales_dt).toBe(before.total_credit_sales_dt + 75)
+  })
+
   test("a rejection needs a reason, which the customer reads in the mail and on the site", async () => {
     const user = await db.seedUser({ creditsDt: 1.5 })
     await db.sql`UPDATE users SET locale = 'en' WHERE id = ${user.id}`

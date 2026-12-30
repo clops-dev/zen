@@ -150,7 +150,7 @@ function loginPage(c: Context, shown: Shown = {}) {
       ${passwordField(t.password, "current-password")}
       <button type="submit" class="primary">${escape(t.login)}</button>
     </form>
-    <div class="switch"><a href="/auth/google${escape(carry)}" class="accent">${escape(t.google)}</a></div>
+    <a href="/auth/google${escape(carry)}" class="secondary">${escape(t.google)}</a>
     <div class="switch"><a href="/forgot-password">${escape(t.forgot)}</a></div>
     <div class="switch">${escape(t.noAccount)} <a href="/signup${escape(carry)}" class="accent">${escape(t.signup)}</a></div>`, shown)
 }
@@ -215,10 +215,11 @@ function signupPage(c: Context, shown: Shown = {}) {
       ${hidden("redirect", target)}
       ${emailField(t.email, shown.email)}
       ${passwordField(t.newPassword, "new-password")}
-      <label style="font-size:13px;color:var(--muted)"><input type="checkbox" name="terms" value="${TERMS_VERSION}" required style="width:auto"> ${escape(t.terms)} ${terms}</label>
+      <label class="check"><input type="checkbox" name="terms" value="${TERMS_VERSION}" required><span>${escape(t.terms)} ${terms}</span></label>
       <button type="submit" class="primary">${escape(t.signup)}</button>
     </form>
-    <div class="switch"><a href="/auth/google${escape(carry)}" class="accent">${escape(t.google)}</a><br>${escape(t.googleTerms)} <a href="${PORTAL}/privacy" class="accent" target="_blank" rel="noopener">${escape(t.privacy)}</a></div>
+    <a href="/auth/google${escape(carry)}" class="secondary">${escape(t.google)}</a>
+    <div class="switch">${escape(t.googleTerms)} <a href="${PORTAL}/privacy" class="accent" target="_blank" rel="noopener">${escape(t.privacy)}</a></div>
     <div class="switch">${escape(t.hasAccount)} <a href="/login${escape(carry)}" class="accent">${escape(t.login)}</a></div>`, shown)
 }
 

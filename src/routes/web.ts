@@ -131,39 +131,25 @@ web.get("/device", async (c) => {
 
       const consentBody = `
       <div class="center-wrap">
-        <div class="center-card" style="max-width:440px">
+        <div class="center-card">
           <div class="brandmark">${LOGO}</div>
-          <h1 style="margin-bottom:8px">Authorize this device?</h1>
-          <p class="lead" style="margin-bottom:20px">A command-line terminal is requesting API access to your account.</p>
+          <h1>Connect this device?</h1>
+          <p class="lead">VS Code or a terminal asks to use your account.</p>
 
-          <div style="background:#171717;border:1px solid #262626;border-radius:8px;padding:16px;margin-bottom:20px;text-align:left;font-size:13px;line-height:1.6">
-            <div style="display:flex;justify-content:space-between;border-bottom:1px solid #262626;padding-bottom:8px;margin-bottom:8px">
-              <span style="color:#8c8c8c">Confirmation Code</span>
-              <strong style="font-family:monospace;font-size:16px;letter-spacing:1px;color:var(--accent)">${escape(formattedCode)}</strong>
-            </div>
-            <div style="display:flex;justify-content:space-between;margin-bottom:4px">
-              <span style="color:#8c8c8c">Requesting IP</span>
-              <span>${escape(locationLabel)}</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;margin-bottom:4px">
-              <span style="color:#8c8c8c">User-Agent</span>
-              <span style="font-family:monospace;font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(req.user_agent || NAME)}</span>
-            </div>
-            <div style="display:flex;justify-content:space-between">
-              <span style="color:#8c8c8c">Time</span>
-              <span style="font-size:12px">${escape(requestedTime)}</span>
-            </div>
+          <div class="facts">
+            <div><span>Confirmation code</span><span class="code">${escape(formattedCode)}</span></div>
+            <div><span>Requested from</span><span>${escape(locationLabel)}</span></div>
+            <div><span>Program</span><span>${escape(req.user_agent || NAME)}</span></div>
+            <div><span>Time</span><span>${escape(requestedTime)}</span></div>
           </div>
 
-          <div style="background:rgba(239, 68, 68, 0.12);border:1px solid rgba(239, 68, 68, 0.4);color:#fca5a5;padding:12px 14px;border-radius:6px;margin-bottom:20px;font-size:12px;text-align:left;line-height:1.4">
-            <strong>⚠️ Warning:</strong> only continue if you started this in your own terminal. Never approve codes sent to you by anyone else.
-          </div>
+          <p class="error-box"><strong>Is this you?</strong> Continue only if you started this in your own editor or terminal, and the code is the same. Never approve a code that someone sent you.</p>
 
           <form method="POST" action="/device/approve">
             <input type="hidden" name="user_code" value="${escape(req.user_code)}">
             <input type="hidden" name="csrf_token" value="${escape(csrfToken)}">
-            <button type="submit" name="decision" value="approve" class="primary" style="width:100%;margin-bottom:8px">Authorize Device</button>
-            <button type="submit" name="decision" value="deny" style="width:100%">Refuse</button>
+            <button type="submit" name="decision" value="approve" class="primary">Connect this device</button>
+            <button type="submit" name="decision" value="deny">Refuse</button>
           </form>
         </div>
       </div>`
@@ -177,8 +163,8 @@ web.get("/device", async (c) => {
   <div class="center-wrap">
     <div class="center-card">
       <div class="brandmark">${LOGO}</div>
-      <h1>Connect CLI Device</h1>
-      <p class="lead">Enter the 8-character confirmation code shown in your terminal.</p>
+      <h1>Connect a device</h1>
+      <p class="lead">Enter the 8-character confirmation code shown in VS Code or in your terminal.</p>
       <form method="GET" action="/device">
         <input type="text" name="user_code" placeholder="XXXX-XXXX" required autofocus maxlength="12"
                style="font-family:monospace;letter-spacing:3px;font-size:18px;text-align:center;text-transform:uppercase">
@@ -232,15 +218,13 @@ web.post("/device/approve", async (c) => {
 
   const successBody = `
   <div class="center-wrap">
-    <div class="center-card" style="text-align:center">
-      <div class="brandmark" style="justify-content:center">${LOGO}</div>
-      <h1 style="text-align:center;color:var(--accent)">${refused ? "Device refused" : "✓ Device Authorized"}</h1>
-      <p class="muted" style="text-align:center;margin-top:12px">${refused
+    <div class="center-card">
+      <div class="brandmark">${LOGO}</div>
+      <h1>${refused ? "Device refused" : "You are connected"}</h1>
+      <p class="lead">${refused
         ? "This device did not get access. You can close this tab."
-        : "You have approved this device. You can now close this tab and return to your terminal."}</p>
-      <div style="margin-top:24px">
-        <a href="${HOME}" class="primary" style="display:inline-block;padding:8px 16px;border-radius:6px;background:var(--accent);color:#fff">Go to Dashboard</a>
-      </div>
+        : "You can close this tab and go back to VS Code or your terminal."}</p>
+      <a href="${HOME}" class="primary">Go to my account</a>
     </div>
   </div>`
   return c.html(layoutHtml(refused ? "device refused" : "device authorized", "", successBody))
