@@ -1,64 +1,38 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { cn } from '@/lib/utils';
 
 interface ModalProps {
   open: boolean;
   onClose: () => void;
-  title?: string;
+  title: string;
   children: ReactNode;
-  size?: 'sm' | 'md' | 'lg';
-  className?: string;
 }
 
-export const Modal = ({
-  open,
-  onClose,
-  title,
-  children,
-  size = 'md',
-  className = '',
-}: ModalProps) => {
+/** The browser's own dialog: it keeps the focus inside and closes with Escape. */
+export const Modal = ({ open, onClose, title, children }: ModalProps) => {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (!open) return;
-    const handleEsc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  const sizes = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-2xl' };
+    if (open) ref.current?.showModal();
+    if (!open) ref.current?.close();
+  }, [open]);
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 animate-in fade-in">
-      <div
-        className="absolute inset-0 bg-black/80 backdrop-blur-sm"
-        onClick={onClose}
-      />
-      <div
-        className={cn(
-          'relative w-full bg-bg-panel border border-border-strong rounded-md shadow-pixelDark',
-          sizes[size],
-          className
-        )}
-      >
-        {title && (
-          <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-            <div className="flex items-center gap-2">
-              <div className="w-2 h-2 bg-brand" />
-              <h2 className="text-xs font-bold uppercase tracking-wider">{title}</h2>
-            </div>
-            <button
-              onClick={onClose}
-              className="text-fg-muted hover:text-fg transition-colors p-1"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        )}
-        <div className="p-5">{children}</div>
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && ref.current?.close()}
+      aria-label={title}
+      className="w-[calc(100%-32px)] max-w-md p-0 rounded-xl bg-bg text-fg border border-line backdrop:bg-black/60"
+    >
+      <div className="p-6">
+        <div className="flex items-start justify-between gap-4 mb-5">
+          <h2 className="text-2xl">{title}</h2>
+          <button type="button" onClick={() => ref.current?.close()} aria-label="Close" className="grid place-items-center size-9 -mr-2 rounded-lg text-fg-muted hover:text-fg hover:bg-soft">
+            <X size={18} />
+          </button>
+        </div>
+        {open && children}
       </div>
-    </div>
+    </dialog>
   );
 };

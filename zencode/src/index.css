@@ -2,80 +2,91 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('/nezcode/brand/instrument-sans.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+/* The same colours are used by the server pages (src/lib/html.ts) and the back office. */
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
+    --bg: 255 255 255;
+    --soft: 245 244 243;
+    --line: 229 227 225;
+    --line-strong: 201 198 195;
+    --fg: 11 11 13;
+    --muted: 96 93 99;
+    --brand-text: 200 18 26;
+    --ok: 21 128 61;
+    --warn: 161 78 9;
   }
-  html, body, #root {
-    height: 100%;
+  :root.dark {
+    color-scheme: dark;
+    --bg: 11 11 13;
+    --soft: 22 22 25;
+    --line: 42 42 48;
+    --line-strong: 69 69 77;
+    --fg: 245 245 246;
+    --muted: 163 163 171;
+    --brand-text: 255 96 102;
+    --ok: 74 222 128;
+    --warn: 251 191 36;
+  }
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 88px;
   }
   body {
-    @apply bg-bg text-fg font-mono antialiased;
-    background-image:
-      linear-gradient(rgba(239, 68, 68, 0.03) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(239, 68, 68, 0.03) 1px, transparent 1px);
-    background-size: 24px 24px;
-    background-position: -1px -1px;
+    @apply bg-bg text-fg font-sans antialiased;
+    overflow-x: clip;
+  }
+  h1, h2, h3 {
+    @apply font-semibold;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  code, pre {
+    @apply font-mono;
+  }
+  :focus-visible {
+    outline: 2px solid #e5181f;
+    outline-offset: 2px;
   }
   ::selection {
-    background: #ef4444;
-    color: #000;
+    background: #e5181f;
+    color: #fff;
   }
-  ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-  ::-webkit-scrollbar-track {
-    background: #0a0a0a;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #262626;
-    border: 2px solid #0a0a0a;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #ef4444;
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { animation: none !important; transition: none !important; }
   }
 }
 
 @layer components {
-  .pixel-border {
-    box-shadow:
-      0 0 0 1px #262626,
-      inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 min-h-11 px-5 rounded-lg font-semibold text-center transition-colors
+           disabled:opacity-50 disabled:pointer-events-none;
   }
-  .pixel-border-red {
-    box-shadow:
-      0 0 0 1px #ef4444,
-      inset 0 0 0 1px rgba(239, 68, 68, 0.2);
+  .btn-main {
+    @apply btn bg-brand text-white hover:bg-brand-hover;
   }
-  .ascii-divider {
-    background-image: linear-gradient(
-      to right,
-      transparent 0%,
-      #262626 8%,
-      #262626 92%,
-      transparent 100%
-    );
-    height: 1px;
+  .btn-line {
+    @apply btn border border-line-strong hover:bg-soft;
   }
-  .scanlines::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: repeating-linear-gradient(
-      to bottom,
-      rgba(255, 255, 255, 0.015) 0px,
-      rgba(255, 255, 255, 0.015) 1px,
-      transparent 1px,
-      transparent 3px
-    );
-    pointer-events: none;
+  .link {
+    @apply text-brand-text underline underline-offset-4 decoration-1 hover:decoration-2;
   }
-  .btn-press {
-    transition: transform 80ms ease, box-shadow 80ms ease;
+  .field {
+    @apply w-full min-h-11 px-3.5 rounded-lg bg-bg border border-line-strong placeholder:text-fg-muted
+           focus:outline focus:outline-2 focus:-outline-offset-1 focus:outline-brand;
   }
-  .btn-press:active {
-    transform: translate(2px, 2px);
-    box-shadow: none !important;
+  .band {
+    @apply px-4 sm:px-8;
+  }
+  .band > * {
+    @apply mx-auto w-full max-w-[1160px];
   }
 }

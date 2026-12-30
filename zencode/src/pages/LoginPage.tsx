@@ -1,8 +1,7 @@
-import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
-import { Card } from '@/components/ui/card';
-import { LOGO, NAME, PAGES } from '@/lib/brand';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Logo } from '@/components/ui/logo';
+import { Alert } from '@/components/ui/page';
+import { NAME, PAGES } from '@/lib/brand';
 
 const ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Authentication failed. Please try again.',
@@ -11,7 +10,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   profile_fetch_failed: 'Could not retrieve your Google profile. Please try again.',
   db_error: 'A database error occurred. Please try again later.',
   invalid_state: 'Authentication session expired. Please try again.',
-  device_code_expired: 'The CLI connection request expired. Run `nezcode login` again.',
+  device_code_expired: 'The request to connect a device expired. Start again from VS Code or your terminal.',
   access_denied: 'You denied access. Sign in with Google to continue.',
 };
 
@@ -27,65 +26,26 @@ const GoogleIcon = () => (
 
 export const LoginPage = () => {
   const [searchParams] = useSearchParams();
-  const [cursorOn, setCursorOn] = useState(true);
 
   const errorKey = searchParams.get('error');
-  const errorMessage = errorKey ? (ERROR_MESSAGES[errorKey] ?? `Authentication error: ${errorKey}`) : null;
-
-  useEffect(() => {
-    const i = setInterval(() => setCursorOn((v) => !v), 500);
-    return () => clearInterval(i);
-  }, []);
+  const errorMessage = errorKey ? (ERROR_MESSAGES[errorKey] ?? 'Sign-in failed. Please try again.') : null;
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-bg">
-      <div className="w-full max-w-sm">
+    <main className="min-h-screen grid place-items-center px-4 py-8">
+      <div className="w-full max-w-[400px]">
+        <Link to="/" className="inline-block mb-9" aria-label={`${NAME}, start page`}><Logo className="h-[26px]" /></Link>
+        <h1 className="text-3xl">Sign in</h1>
+        <p className="mt-2 mb-6 text-fg-muted">One account for VS Code and your terminal.</p>
+        {errorMessage && <Alert>{errorMessage}</Alert>}
 
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <h1 className="mb-3"><img src={LOGO} alt={NAME} className="h-7 w-auto mx-auto" /></h1>
-          <p className="text-xs text-fg-muted uppercase tracking-wider">
-            Your account
-          </p>
-        </div>
+        <a href="/auth/google" className="btn-line w-full"><GoogleIcon />Continue with Google</a>
+        <a href="/login" className="btn-line w-full mt-3">Continue with email</a>
 
-        {/* Error message */}
-        {errorMessage && (
-          <div className="mb-4 px-4 py-3 border border-red-500/40 bg-red-500/5 rounded-md">
-            <p className="text-[11px] text-red-400">{errorMessage}</p>
-          </div>
-        )}
-
-        <Card className="p-6">
-          <div className="text-center mb-6">
-            <p className="text-sm font-medium">Sign in to {NAME}</p>
-          </div>
-
-          <a
-            href="/auth/google"
-            className="w-full inline-flex items-center justify-center gap-3 px-4 py-3 bg-white text-gray-800 text-sm font-semibold rounded-md hover:bg-gray-50 active:scale-[0.98] transition-all shadow-sm border border-gray-200 btn-press"
-          >
-            <GoogleIcon />
-            <span>Continue with Google</span>
-            <ArrowRight size={14} className="ml-auto text-gray-500" />
-          </a>
-
-          <a href="/login" className="mt-3 w-full inline-flex items-center justify-center px-4 py-3 text-sm font-semibold rounded-md border border-border hover:bg-bg-card btn-press">
-            Continue with email
-          </a>
-
-          <p className="mt-5 text-center text-[11px] text-fg-subtle leading-relaxed">
-            New here? <a href="/signup" className="text-brand hover:underline">Create an account</a>.
-            By signing in with Google for the first time, you accept the <a href={PAGES.terms} className="text-brand hover:underline">terms</a>. Read <a href={PAGES.privacy} className="text-brand hover:underline">how we use your data</a>.
-          </p>
-        </Card>
-
-        {/* Version cursor */}
-        <div className="text-center mt-6 text-[10px] text-fg-subtle uppercase tracking-wider font-mono">
-          <span className={cursorOn ? 'opacity-100' : 'opacity-0'}>▊</span>
-          <span className="ml-2">ready</span>
-        </div>
+        <p className="mt-6">New here? <a href="/signup" className="link">Create a free account</a></p>
+        <p className="mt-4 text-[15px] text-fg-muted">
+          Signing in with Google for the first time means you accept the <a href={PAGES.terms} className="link">terms</a>. Read <a href={PAGES.privacy} className="link">how we use your data</a>.
+        </p>
       </div>
-    </div>
+    </main>
   );
 };

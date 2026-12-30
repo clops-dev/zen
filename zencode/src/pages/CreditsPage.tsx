@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Coins } from 'lucide-react';
-import { Card } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/form';
 import { Modal } from '@/components/ui/modal';
+import { Alert, PageTitle, Section, Status } from '@/components/ui/page';
 import { useAuth } from '@/hooks/useAuth';
 import { api, errorMessage, type CreditOptions, type CreditPackage, type CreditTransaction } from '@/lib/api';
 
 const formatDate = (value: string) =>
-  new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  new Date(value).toLocaleString('en-GB', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const TYPES: Record<CreditTransaction['type'], string> = {
   purchase: 'Purchase',
@@ -18,11 +16,11 @@ const TYPES: Record<CreditTransaction['type'], string> = {
   adjustment: 'Adjustment',
 };
 
-const STATUS: Record<CreditTransaction['status'], { label: string; variant: 'success' | 'warning' | 'error' }> = {
-  pending: { label: 'Waiting for confirmation', variant: 'warning' },
-  completed: { label: 'Done', variant: 'success' },
-  failed: { label: 'Rejected', variant: 'error' },
-  reversed: { label: 'Reversed', variant: 'error' },
+const STATUS: Record<CreditTransaction['status'], { label: string; tone: 'ok' | 'warn' | 'bad' }> = {
+  pending: { label: 'Waiting for confirmation', tone: 'warn' },
+  completed: { label: 'Done', tone: 'ok' },
+  failed: { label: 'Rejected', tone: 'bad' },
+  reversed: { label: 'Reversed', tone: 'bad' },
 };
 
 export const CreditsPage = () => {
@@ -37,7 +35,6 @@ export const CreditsPage = () => {
   const [sent, setSent] = useState(false);
 
   const paid = user?.balance_visible === true || user?.has_purchased_credits === true;
-  const active = user?.state === 'active' || user?.state === 'trial_active';
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -77,118 +74,69 @@ export const CreditsPage = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-6xl">
-      <div>
-        <div className="text-[10px] text-fg-subtle uppercase tracking-widest mb-1">~/credits</div>
-        <h1 className="text-2xl font-bold tracking-tight">Credits</h1>
-        <p className="text-sm text-fg-muted mt-1">Buy a pack and pay only for what you use. No subscription.</p>
-      </div>
+    <>
+      <PageTitle title="Credits">
+        {paid ? <>You have <strong className="text-fg">{(user?.remaining_credits_dt ?? 0).toFixed(2)} DT</strong>, which is ${(user?.remaining_credits ?? 0).toFixed(2)} of AI usage.</> : <>{user?.trial_status}. Buy a pack to continue after it.</>}
+      </PageTitle>
 
-      {loadError && (
-        <div role="alert" className="px-4 py-3 border border-red-500/40 bg-red-500/5 text-red-400 rounded-md text-xs">
-          {loadError} <button onClick={load} className="underline ml-2">Try again</button>
-        </div>
-      )}
-
-      <Card accent className="p-6 scanlines flex items-center justify-between gap-4">
-        <div>
-          <div className="text-[10px] font-bold uppercase tracking-widest text-fg-muted mb-1">{paid ? 'Balance' : 'Free trial'}</div>
-          {paid ? (
-            <div className="flex items-baseline gap-3">
-              <span className="text-4xl font-bold font-mono">{(user?.remaining_credits_dt ?? 0).toFixed(2)} DT</span>
-              <span className="text-fg-muted">${(user?.remaining_credits ?? 0).toFixed(2)}</span>
-            </div>
-          ) : (
-            <div className="text-2xl font-bold">{user?.trial_status}</div>
-          )}
-        </div>
-        <Badge variant={active ? 'success' : 'error'} dot>{active ? 'Active' : 'Buy credits to continue'}</Badge>
-      </Card>
+      {loadError && <Alert>{loadError} <button type="button" onClick={load} className="underline ml-2">Try again</button></Alert>}
 
       {options && (
-        <div>
-          <h2 className="text-xs font-bold tracking-wider uppercase mb-1">Packs</h2>
-          <p className="text-xs text-fg-muted mb-4">1 USD of AI usage = {options.dt_per_usd} DT</p>
-          {!options.instructions && (
-            <p className="mb-4 px-4 py-3 border border-border rounded-md text-xs text-fg-muted">Purchases are not open yet.</p>
-          )}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        <>
+          {!options.instructions && <p className="mb-5 px-4 py-3 rounded-lg bg-soft">Purchases are not open yet.</p>}
+          <ul className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             {options.packages.map((item) => (
-              <Card key={item.dt} hover className="p-5 text-center">
-                <div className="text-3xl font-bold font-mono">{item.dt} DT</div>
-                <div className="text-xs text-fg-muted mt-1 mb-4">${item.usd} of AI usage</div>
-                <button
-                  onClick={() => open(item)}
-                  disabled={!options.instructions}
-                  className="w-full py-2.5 bg-brand text-black text-xs font-bold uppercase tracking-wider rounded hover:bg-brand-hover btn-press disabled:opacity-40"
-                >
-                  Buy
-                </button>
-              </Card>
+              <li key={item.dt} className="rounded-xl border border-line-strong p-5 last:max-lg:col-span-2">
+                <div className="text-4xl font-semibold tracking-tight">{item.dt}<span className="text-lg ml-1">DT</span></div>
+                <div className="text-[15px] text-fg-muted mt-1 mb-5">${item.usd} of AI usage</div>
+                <button type="button" onClick={() => open(item)} disabled={!options.instructions} aria-label={`Buy ${item.dt} DT`} className="btn-main w-full">Buy</button>
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+          <p className="mt-4 text-fg-muted">1 USD of AI usage costs {options.dt_per_usd} DT. No subscription.</p>
+        </>
       )}
 
-      <div>
-        <h2 className="text-xs font-bold tracking-wider uppercase mb-4">History</h2>
-        <Card className="overflow-x-auto">
-          {!transactions ? (
-            <p className="p-8 text-center text-xs text-fg-muted">{loadError ? 'Not available' : 'Loading...'}</p>
-          ) : transactions.length === 0 ? (
-            <div className="p-8 text-center text-sm text-fg-muted">
-              <Coins size={32} className="mx-auto opacity-40 mb-3" />No purchase yet.
-            </div>
-          ) : (
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-border bg-bg-subtle text-[10px] text-fg-muted uppercase">
-                  <th className="text-left px-4 py-3">Date</th>
-                  <th className="text-left px-4 py-3">Type</th>
-                  <th className="text-left px-4 py-3">Status</th>
-                  <th className="text-right px-4 py-3">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {transactions.map((tx) => (
-                  <tr key={tx.id} className="border-b border-border/50">
-                    <td className="px-4 py-3 text-fg-subtle whitespace-nowrap">{formatDate(tx.created_at)}</td>
-                    <td className="px-4 py-3">
-                      {TYPES[tx.type]}
-                      {tx.type === 'purchase' && tx.payment_ref && <div className="text-fg-subtle">Reference: {tx.payment_ref}</div>}
-                      {tx.reason && <div className="text-red-400">{tx.reason}</div>}
-                    </td>
-                    <td className="px-4 py-3"><Badge variant={STATUS[tx.status].variant}>{STATUS[tx.status].label}</Badge></td>
-                    <td className="px-4 py-3 text-right font-bold font-mono whitespace-nowrap">
-                      {tx.amount_dt > 0 ? '+' : ''}{Number(tx.amount_dt.toFixed(4))} DT
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
-      </div>
+      <Section title="History">
+        {!transactions && <p className="text-fg-muted">{loadError ? 'Not available' : 'Loading'}</p>}
+        {transactions?.length === 0 && <p className="text-fg-muted">Nothing yet.</p>}
+        {transactions && transactions.length > 0 && (
+          <ul>
+            {transactions.map((tx) => (
+              <li key={tx.id} className="py-3.5 border-b border-line first:pt-0 flex justify-between gap-5">
+                <div className="min-w-0">
+                  <div className="font-medium">{TYPES[tx.type]}{tx.status !== 'completed' && <>, <Status tone={STATUS[tx.status].tone}>{STATUS[tx.status].label.toLowerCase()}</Status></>}</div>
+                  <div className="text-[15px] text-fg-muted break-words">{formatDate(tx.created_at)}{tx.type === 'purchase' && tx.payment_ref && `, reference ${tx.payment_ref}`}</div>
+                  {tx.reason && <div className="text-[15px] text-brand-text break-words">{tx.reason}</div>}
+                </div>
+                <div className="font-semibold tabular-nums whitespace-nowrap">{tx.amount_dt > 0 ? '+' : ''}{Number(tx.amount_dt.toFixed(4))} DT</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
 
-      <Modal open={pack !== null} onClose={() => setPack(null)} title={sent ? 'Purchase sent' : `Buy ${pack?.dt} DT`}>
+      <Modal open={pack !== null} onClose={() => setPack(null)} title={sent ? 'We are checking your payment' : `Buy ${pack?.dt ?? ''} DT`}>
         {sent ? (
-          <div className="space-y-4 text-sm">
-            <p>We will check your payment and add {pack?.dt} DT to your account. You will get an email either way.</p>
-            <button onClick={() => setPack(null)} className="w-full py-2.5 bg-brand text-black text-xs font-bold uppercase tracking-wider rounded hover:bg-brand-hover">Close</button>
+          <div className="space-y-5">
+            <p>We will add {pack?.dt} DT to your account once the payment is found. You will get an email either way.</p>
+            <button type="button" onClick={() => setPack(null)} className="btn-main w-full">Done</button>
           </div>
         ) : (
-          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-            <p className="text-sm font-bold">1. Pay {pack?.dt} DT</p>
-            <p className="text-sm text-fg-muted whitespace-pre-wrap break-words bg-bg-subtle border border-border rounded p-3">{options?.instructions}</p>
-            <p className="text-sm font-bold">2. Enter the reference of your payment</p>
-            <Input value={reference} onChange={setReference} placeholder="Transfer or receipt number" />
-            {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
-            <button disabled={busy || reference.trim().length < 3} className="w-full py-2.5 bg-brand text-black text-xs font-bold uppercase tracking-wider rounded hover:bg-brand-hover disabled:opacity-50">
-              I have paid
-            </button>
+          <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            <div>
+              <h3 className="mb-2">1. Pay {pack?.dt} DT</h3>
+              <p className="whitespace-pre-wrap break-words bg-soft rounded-lg p-4">{options?.instructions}</p>
+            </div>
+            <div>
+              <h3 className="mb-2">2. Send us the reference</h3>
+              <Input value={reference} onChange={setReference} label="Transfer or receipt number" />
+            </div>
+            {error && <p role="alert" className="text-brand-text">{error}</p>}
+            <button disabled={busy || reference.trim().length < 3} className="btn-main w-full">I have paid</button>
           </form>
         )}
       </Modal>
-    </div>
+    </>
   );
 };

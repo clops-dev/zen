@@ -1,8 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { DashboardPage } from '@/pages/DashboardPage';
-import { UsagePage } from '@/pages/UsagePage';
-import { CliPage } from '@/pages/CliPage';
+import { InstallPage } from '@/pages/InstallPage';
 import { ApiKeysPage } from '@/pages/ApiKeysPage';
 import { CreditsPage } from '@/pages/CreditsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
@@ -14,22 +13,14 @@ export const App = () => {
   const { user, loading } = useAuth();
   const isAuthenticated = !!user;
 
-  // While we're checking the session, show a minimal full-screen loader
-  // rather than flickering to /login and back.
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-bg">
-        <div className="flex flex-col items-center gap-3">
-          <div className="grid grid-cols-3 gap-0.5 animate-pulse">
-            {Array.from({ length: 9 }).map((_, i) => (
-              <div key={i} className={`w-2 h-2 ${i % 2 === 0 ? 'bg-brand' : 'bg-brand/30'}`} />
-            ))}
-          </div>
-          <p className="text-[10px] text-fg-subtle uppercase tracking-widest font-mono">Connecting...</p>
-        </div>
-      </div>
-    );
-  }
+  // The start page does not wait for the session. The others do, rather than
+  // flickering to /login and back.
+  if (loading) return (
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+      <Route path="*" element={<p className="min-h-screen grid place-items-center text-fg-muted" role="status">Loading</p>} />
+    </Routes>
+  );
 
   return (
     <Routes>
@@ -50,11 +41,12 @@ export const App = () => {
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="api-keys" element={<ApiKeysPage />} />
-        <Route path="usage" element={<UsagePage />} />
-        <Route path="cli" element={<CliPage />} />
-        {/* Pages that only held sample content; old links go to the CLI guide. */}
-        <Route path="models" element={<Navigate to="/app/cli" replace />} />
-        <Route path="docs/*" element={<Navigate to="/app/cli" replace />} />
+        <Route path="install" element={<InstallPage />} />
+        {/* Addresses of earlier versions. */}
+        <Route path="usage" element={<Navigate to="/app/dashboard" replace />} />
+        <Route path="cli" element={<Navigate to="/app/install" replace />} />
+        <Route path="models" element={<Navigate to="/app/install" replace />} />
+        <Route path="docs/*" element={<Navigate to="/app/install" replace />} />
         {/* Credits replaces the old billing page */}
         <Route path="credits" element={<CreditsPage />} />
         {/* Keep /billing working as a redirect for any old bookmarks */}

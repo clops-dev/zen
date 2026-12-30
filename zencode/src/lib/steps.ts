@@ -2,7 +2,7 @@
 export interface Step { title: string; text: string; code?: string }
 
 export const EXTENSION: Step[] = [
-  { title: 'Install', text: 'In VS Code, open Extensions and search for NezCode, publisher nezcode. Or run this command.', code: 'code --install-extension nezcode.nezcode' },
+  { title: 'Install', text: 'In VS Code, open Extensions and search for NezCode. The publisher is nezcode. Or run this command.', code: 'code --install-extension nezcode.nezcode' },
   { title: 'Sign in', text: 'Open NezCode from the bar on the side and select Sign in. Your browser asks you to approve this device.' },
   { title: 'Ask', text: 'Open a folder and describe a change. Review the edits, then keep them or undo them.' },
 ];

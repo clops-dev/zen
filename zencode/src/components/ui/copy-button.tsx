@@ -1,34 +1,31 @@
 import { Copy, Check } from 'lucide-react';
 import { useState } from 'react';
 import { copyToClipboard } from '@/lib/copy';
-import { useToast } from '@/hooks/useToast';
 
-interface CopyButtonProps {
-  text: string;
-  label?: string;
-  className?: string;
-}
-
-export const CopyButton = ({ text, label = 'Copy', className = '' }: CopyButtonProps) => {
+export const CopyButton = ({ text, className = '' }: { text: string; className?: string }) => {
   const [copied, setCopied] = useState(false);
-  const { toast } = useToast();
-
-  const handleCopy = async () => {
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopied(true);
-      toast({ title: 'Copied', description: label, variant: 'success' });
-      setTimeout(() => setCopied(false), 1500);
-    }
+  const copy = async () => {
+    if (!(await copyToClipboard(text))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
   };
-
   return (
     <button
-      onClick={handleCopy}
-      className={`inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider border border-border bg-bg-subtle hover:bg-bg-card hover:border-border-strong transition-colors btn-press ${className}`}
+      type="button"
+      onClick={copy}
+      aria-label={`Copy ${text}`}
+      className={`shrink-0 inline-flex items-center gap-1.5 min-h-9 px-2.5 rounded-md text-sm font-medium text-white/70 hover:text-white hover:bg-white/10 ${className}`}
     >
-      {copied ? <Check size={11} className="text-brand" /> : <Copy size={11} />}
-      <span>{copied ? 'Copied' : label}</span>
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
     </button>
   );
 };
+
+/** Text to copy: always on black, like a terminal. */
+export const Code = ({ text }: { text: string }) => (
+  <div className="flex items-start gap-2 rounded-lg bg-[#141417] text-white p-2 pl-4">
+    <pre className="min-w-0 flex-1 overflow-x-auto py-1.5 text-[15px] leading-6 whitespace-pre">{text}</pre>
+    <CopyButton text={text} />
+  </div>
+);
