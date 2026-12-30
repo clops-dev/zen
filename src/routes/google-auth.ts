@@ -34,6 +34,7 @@ import { addCredits, WELCOME_CREDITS_DT, WELCOME_DISPLAY_USD } from "../lib/cred
 import { normalizeEmail, canonicalEmail } from "../lib/email"
 import { langOf } from "../lib/mailer"
 import { TERMS_VERSION } from "../lib/terms"
+import { HOME, PORTAL } from "../lib/brand"
 import { verifyGoogleIdToken, type GoogleIdTokenClaims } from "../lib/google-token"
 import {
   canGrantWelcomeCredit,
@@ -162,7 +163,7 @@ googleAuth.get("/google/callback", async (c) => {
       details: details instanceof Error ? details.message : details ? String(details) : undefined,
     })
     clearTransientCookies(c)
-    return c.redirect("/zencode/login?error=auth_failed", 303)
+    return c.redirect(`${PORTAL}/login?error=auth_failed`, 303)
   }
 
   if (!googleConfigured()) {
@@ -186,7 +187,7 @@ googleAuth.get("/google/callback", async (c) => {
   const verifier = getCookie(c, VERIFIER_COOKIE)
   const storedNonce = getCookie(c, NONCE_COOKIE)
   const deviceCode = getCookie(c, DEVICE_CODE_COOKIE) ?? ""
-  const next = localPath(getCookie(c, NEXT_COOKIE), "/zencode/app/dashboard")
+  const next = localPath(getCookie(c, NEXT_COOKIE), HOME)
   const linkUserId = getCookie(c, LINK_USER_COOKIE) ?? ""
 
   // State, verifier, and nonce verification

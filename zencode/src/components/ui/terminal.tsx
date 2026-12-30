@@ -30,7 +30,7 @@ export const Terminal = ({
       )}
     >
       <div className="absolute top-2 left-2 text-xs text-fg-muted select-none">
-        ZENCODE TERMINAL
+        NEZCODE TERMINAL
       </div>
       <div className="relative flex flex-col gap-2 pt-6">
         {children &&

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { sql, withDbResilience } from "./db"
+import { isOurModel } from "./brand"
 
 export interface ResponseCacheScope {
   userId: string
@@ -21,7 +22,7 @@ export function isResponseCacheEligible(input: {
     && input.temperature === 0
     && typeof input.model === "string"
     && input.model.length > 0
-    && !input.model.startsWith("zen/")
+    && !isOurModel(input.model)
 }
 
 export function hashPrompt(messages: Array<{ role: string; content: unknown }>, scope: ResponseCacheScope): string {

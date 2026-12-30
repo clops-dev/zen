@@ -2,6 +2,7 @@
  * Second-factor checks and enrolment, shared by login, the admin ticket flow
  * and the customer portal so that no entry point has weaker rules.
  */
+import { NAME } from "./brand"
 import { createHash } from "node:crypto"
 import { sql, withDbResilience } from "./db"
 import {
@@ -133,7 +134,7 @@ export async function setupMfa(user: { id: string; email: string }, current?: st
       pending_recovery_hashes = EXCLUDED.pending_recovery_hashes,
       updated_at = now()
   `)
-  return { ok: true, secret, otpauth_uri: generateOtpAuthUri(user.email, secret, "ZenGateway"), recovery_codes: codes }
+  return { ok: true, secret, otpauth_uri: generateOtpAuthUri(user.email, secret, NAME), recovery_codes: codes }
 }
 
 /** Prove the pending secret and make it the account's factor. */

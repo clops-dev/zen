@@ -344,7 +344,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
     const res = await app.request(req)
     // Fails closed and redirects to login with generic auth_failed
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
 
     // Assert NO session cookie was issued
     const setCookie = res.headers.get("set-cookie") || ""
@@ -398,7 +398,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
 
     // No session issued
     const setCookie = res.headers.get("set-cookie") || ""
@@ -457,7 +457,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/app/dashboard")
+    expect(res.headers.get("location")).toBe("/nezcode/app/dashboard")
 
     // Session issued for the existing user
     const setCookie = res.headers.get("set-cookie") || ""
@@ -479,7 +479,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
     })
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
     expect(res.headers.get("set-cookie")?.includes(`${SESSION_COOKIE}=`)).toBe(false)
   })
 
@@ -491,7 +491,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
     })
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
   })
 
   test("attack: missing verifier cookie -> rejected fail closed", async () => {
@@ -502,7 +502,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
     })
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
   })
 
   test("attack: replayed state (cookie cleared on first call) -> rejected fail closed", async () => {
@@ -534,7 +534,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
     })
     const res1 = await app.request(req1)
     expect(res1.status).toBe(303)
-    expect(res1.headers.get("location")).toBe("/zencode/app/dashboard")
+    expect(res1.headers.get("location")).toBe("/nezcode/app/dashboard")
 
     // The transient cookies in res1 were cleared:
     const cookiesHeader = res1.headers.get("set-cookie") || ""
@@ -544,7 +544,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
     const req2 = new Request(`http://localhost:8787/auth/google/callback?code=code1&state=${state}`)
     const res2 = await app.request(req2)
     expect(res2.status).toBe(303)
-    expect(res2.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res2.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
   })
 
   // -------------------------------------------------------------------------
@@ -575,7 +575,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
     expect(res.headers.get("set-cookie")?.includes(`${SESSION_COOKIE}=`)).toBe(false)
   })
 
@@ -604,7 +604,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
     expect(res.headers.get("set-cookie")?.includes(`${SESSION_COOKIE}=`)).toBe(false)
   })
 
@@ -649,7 +649,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/login?error=auth_failed")
+    expect(res.headers.get("location")).toBe("/nezcode/login?error=auth_failed")
     expect(res.headers.get("set-cookie")?.includes(`${SESSION_COOKIE}=`)).toBe(false)
 
     // Admin account is not linked
@@ -703,7 +703,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/app/dashboard")
+    expect(res.headers.get("location")).toBe("/nezcode/app/dashboard")
     expect(res.headers.get("set-cookie")?.includes(`${SESSION_COOKIE}=`)).toBe(true)
   })
 
@@ -741,7 +741,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/app/dashboard")
+    expect(res.headers.get("location")).toBe("/nezcode/app/dashboard")
 
     // Session cookie set
     const cookieHeader = res.headers.get("set-cookie") || ""
@@ -804,7 +804,7 @@ describe("Google OAuth Flow Security & Attack Tests", () => {
 
     const res = await app.request(req)
     expect(res.status).toBe(303)
-    expect(res.headers.get("location")).toBe("/zencode/app/dashboard")
+    expect(res.headers.get("location")).toBe("/nezcode/app/dashboard")
 
     // Successfully linked Google ID
     const user = users.find((u) => u.id === "legit-user-id")!

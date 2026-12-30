@@ -30,7 +30,7 @@ describe("operations", () => {
     db = await createTestDb()
     setSql(db.sql)
     mail = startFakeMail()
-    Object.assign(process.env, { RESEND_API_URL: mail.url, RESEND_API_KEY: "test-key", MAIL_FROM: "ZenCode <no-reply@example.com>" })
+    Object.assign(process.env, { RESEND_API_URL: mail.url, RESEND_API_KEY: "test-key", MAIL_FROM: "NezCode <no-reply@example.com>" })
   })
 
   afterAll(async () => {

@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL, isOurModel, modelName } from "./brand"
 import { decryptSecret } from "./crypto"
 import { log } from "./logger"
 import { sql, withDbResilience } from "./db"
@@ -260,12 +261,11 @@ export function outputCeiling(target: Pick<RouteTarget, "maxOutputTokens" | "con
   return Math.min(own, MAX_OUTPUT_TOKENS)
 }
 
-/** Customers may only name `zen/*` aliases, or `auto`. Provider model names
+/** Customers may only name `nezcode/*` aliases (or the old `zen/*`), or `auto`. Provider model names
  * would let them choose, and discover, what is behind an alias. */
 export async function isCustomerModel(name: string | undefined): Promise<boolean> {
-  const clean = name?.trim().toLowerCase()
-  if (!clean || clean === "auto") return true
-  return clean.startsWith("zen/") && (await findAliasTarget(clean)) !== null
+  if (!name?.trim() || modelName(name) === DEFAULT_MODEL) return true
+  return isOurModel(name) && (await findAliasTarget(name)) !== null
 }
 
 /** Provider keys are encrypted at rest; older rows are plain text. A key that
@@ -437,7 +437,7 @@ export interface AliasResolution {
 }
 
 export async function findAliasTarget(aliasName: string): Promise<AliasResolution | null> {
-  const clean = aliasName.trim().toLowerCase()
+  const clean = modelName(aliasName)
   try {
     const rows = await withDbResilience(() => sql<any[]>`
       SELECT alias, target_model_id, target_tier
@@ -455,13 +455,13 @@ export async function findAliasTarget(aliasName: string): Promise<AliasResolutio
   } catch {
     // If table doesn't exist yet or query fails, fall back to built-in aliases
   }
-  if (clean === "zen/auto" || clean === "auto") {
-    return { alias: "zen/auto", targetTier: null }
+  if (clean === DEFAULT_MODEL) {
+    return { alias: DEFAULT_MODEL, targetTier: null }
   }
-  if (clean === "zen/fast") {
-    return { alias: "zen/fast", targetTier: "simple" }
+  if (clean === "nezcode/fast") {
+    return { alias: clean, targetTier: "simple" }
   }
-  if (clean === "zen/smart" || clean === "zen/reasoning") {
+  if (clean === "nezcode/smart" || clean === "nezcode/reasoning") {
     return { alias: clean, targetTier: "complex" }
   }
   return null
@@ -551,7 +551,7 @@ export async function pickRoute(
           }
         }
       }
-    } else if (norm !== "auto" && norm !== "zen/auto" && norm !== "default") {
+    } else if (modelName(norm) !== DEFAULT_MODEL && norm !== "default") {
       const explicit = await findCandidateByModel(requestedModel)
       if (explicit) {
         if (requirements.requiresTools && !explicit.supports_tools) throw new ExplicitModelCapabilityError(['tools'], requestedModel)

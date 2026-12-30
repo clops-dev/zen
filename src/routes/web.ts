@@ -6,7 +6,8 @@ import { verifySession, getSessionToken } from "../lib/session"
 import { getActiveUser } from "../lib/active-user"
 import { csrfProtection } from "../middleware/csrf"
 import { requireSession } from "../middleware/session-auth"
-import { layoutHtml, escape } from "../lib/html"
+import { layoutHtml, escape, LOGO } from "../lib/html"
+import { HOME, NAME } from "../lib/brand"
 import { generateApiKey } from "../lib/apikeys"
 import { answerDevice, getDeviceRequestByUserCode, recordFailedUserCodeAttempt } from "./device-auth"
 import { formatUserCode, normalizeUserCode, coarseLocationForIp } from "../lib/device-code"
@@ -100,7 +101,7 @@ web.get("/device", async (c) => {
   const activeUser = await getActiveUser(session.userId)
   if (!activeUser) return c.redirect("/login?error=login_required_for_device", 303)
 
-  let error = c.req.query("error") ? "This code has expired or is not valid. Run `zencode login` again in your terminal." : ""
+  let error = c.req.query("error") ? "This code has expired or is not valid. Run `nezcode login` again in your terminal." : ""
 
   // When a code is provided, look up the device request and show consent screen
   if (rawCode) {
@@ -108,9 +109,9 @@ web.get("/device", async (c) => {
     if (!req) {
       error = "Invalid device code. Please check your terminal and try again."
     } else if (req.locked) {
-      error = "This device authorization has been locked due to too many failed attempts. Run `zencode login` again in your terminal."
+      error = "This device authorization has been locked due to too many failed attempts. Run `nezcode login` again in your terminal."
     } else if (new Date(req.expires_at) < new Date() || req.status === "expired") {
-      error = "This device authorization request has expired. Run `zencode login` again in your terminal."
+      error = "This device authorization request has expired. Run `nezcode login` again in your terminal."
     } else if (req.status !== "pending") {
       error = "This device code is no longer pending or has already been used."
     } else {
@@ -131,7 +132,7 @@ web.get("/device", async (c) => {
       const consentBody = `
       <div class="center-wrap">
         <div class="center-card" style="max-width:440px">
-          <div class="brandmark"><span class="mark">z</span>zen-gateway</div>
+          <div class="brandmark">${LOGO}</div>
           <h1 style="margin-bottom:8px">Authorize this device?</h1>
           <p class="lead" style="margin-bottom:20px">A command-line terminal is requesting API access to your account.</p>
 
@@ -146,7 +147,7 @@ web.get("/device", async (c) => {
             </div>
             <div style="display:flex;justify-content:space-between;margin-bottom:4px">
               <span style="color:#8c8c8c">User-Agent</span>
-              <span style="font-family:monospace;font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(req.user_agent || "ZEN CLI")}</span>
+              <span style="font-family:monospace;font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(req.user_agent || NAME)}</span>
             </div>
             <div style="display:flex;justify-content:space-between">
               <span style="color:#8c8c8c">Time</span>
@@ -175,7 +176,7 @@ web.get("/device", async (c) => {
   const entryBody = `
   <div class="center-wrap">
     <div class="center-card">
-      <div class="brandmark"><span class="mark">z</span>zen-gateway</div>
+      <div class="brandmark">${LOGO}</div>
       <h1>Connect CLI Device</h1>
       <p class="lead">Enter the 8-character confirmation code shown in your terminal.</p>
       <form method="GET" action="/device">
@@ -232,13 +233,13 @@ web.post("/device/approve", async (c) => {
   const successBody = `
   <div class="center-wrap">
     <div class="center-card" style="text-align:center">
-      <div class="brandmark" style="justify-content:center"><span class="mark">z</span>zen-gateway</div>
+      <div class="brandmark" style="justify-content:center">${LOGO}</div>
       <h1 style="text-align:center;color:var(--accent)">${refused ? "Device refused" : "✓ Device Authorized"}</h1>
       <p class="muted" style="text-align:center;margin-top:12px">${refused
         ? "This device did not get access. You can close this tab."
         : "You have approved this device. You can now close this tab and return to your terminal."}</p>
       <div style="margin-top:24px">
-        <a href="/zencode/app/dashboard" class="primary" style="display:inline-block;padding:8px 16px;border-radius:6px;background:var(--accent);color:#fff">Go to Dashboard</a>
+        <a href="${HOME}" class="primary" style="display:inline-block;padding:8px 16px;border-radius:6px;background:var(--accent);color:#fff">Go to Dashboard</a>
       </div>
     </div>
   </div>`

@@ -1,3 +1,4 @@
+import { NAME, PORTAL } from "./brand"
 export function escape(v: unknown): string {
   return String(v ?? "").replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -221,9 +222,13 @@ const STYLE = `
   .tier.enterprise { color: var(--accent); border-color: var(--accent); background: var(--accent); color: #fff; }
 `
 
+/** The wordmark, as delivered by the designer. */
+export const LOGO = `<img src="${PORTAL}/brand/nezcode-wordmark-for-dark.svg" alt="${NAME}" height="22">`
+
 export function layoutHtml(title: string, activeNav: string, body: string, opts: {
   role?: "user" | "admin"
   error?: string | null
+  lang?: string
 } = {}): string {
   const navItems = opts.role === "admin"
     ? [
@@ -239,12 +244,13 @@ export function layoutHtml(title: string, activeNav: string, body: string, opts:
     ? [["/dashboard", "dashboard", "Dashboard"]]
     : []
 
-  const brand = `<span class="brandmark"><span class="mark">z</span>zen-gateway</span>`
+  const brand = `<span class="brandmark">${LOGO}</span>`
 
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="${opts.lang ?? "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>${escape(title)} — zen-gateway</title>
+<title>${escape(title)} — ${NAME}</title>
+<link rel="icon" type="image/svg+xml" href="${PORTAL}/brand/nezcode-icon.svg">
 <style>${STYLE}</style></head>
 <body>
 ${navItems.length ? `<nav>

@@ -105,7 +105,7 @@ describe("device login", () => {
     const get = (route: string) => fetch(server.url + route, { headers: auth })
     const chat = () => fetch(server.url + "/v1/chat/completions", {
       method: "POST", headers: { ...auth, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "zen/auto", messages: [{ role: "user", content: "hello" }] }),
+      body: JSON.stringify({ model: "nezcode/auto", messages: [{ role: "user", content: "hello" }] }),
     })
     expect((await chat()).status).toBe(200)
     await db.settled(user.id, 1)

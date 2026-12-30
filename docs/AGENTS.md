@@ -1,7 +1,7 @@
 # AGENTS.md — Zen Gateway (read this before every task)
 
 ## What this project is
-A standalone AI gateway: an OpenAI-compatible `/v1` API in front of many upstream providers, with complexity-tier routing, cross-model fallback, per-user prepaid credits, API keys, an admin SPA (`/admin2`) and a user portal SPA (`/zencode`). The goal of the current program of work is **Cursor-grade behavior** (stable model within a conversation, correct streaming and tool calls, low latency, no silent failures, working embeddings and autocomplete).
+A standalone AI gateway: an OpenAI-compatible `/v1` API in front of many upstream providers, with complexity-tier routing, cross-model fallback, per-user prepaid credits, API keys, an admin SPA (`/admin2`) and a user portal SPA (`/nezcode`, source in `zencode/`). The goal of the current program of work is **Cursor-grade behavior** (stable model within a conversation, correct streaming and tool calls, low latency, no silent failures, working embeddings and autocomplete).
 
 The plan lives in `docs/ROADMAP.md`. Items have IDs like `P2.3`. Each phase has its own prompt file. You are executing exactly one phase per session.
 

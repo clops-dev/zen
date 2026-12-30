@@ -244,9 +244,9 @@ describe("P3: Routing — One coherent assistant per conversation & Gateway feat
     }
   })
 
-  test("zen/auto routes via intent classifier to complex tier when tools are required", async () => {
+  test("nezcode/auto routes via intent classifier to complex tier when tools are required", async () => {
     const requirements = { requiredTokens: 100, requiresTools: true }
-    const target = await pickRoute("complex", "complex", new Set(), requirements, "zen/auto")
+    const target = await pickRoute("complex", "complex", new Set(), requirements, "nezcode/auto")
     expect(target).not.toBeNull()
     expect(target?.supportsTools).toBe(true)
   })

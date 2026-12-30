@@ -10,7 +10,7 @@
       "dt": 15,
       "usd": 5
     },
-    "top_up_url": "https://zencode.example.com/zencode/app/credits",
+    "top_up_url": "https://zencode.example.com/nezcode/app/credits",
     "usage": {
       "last_30_days": {
         "requests": 1,

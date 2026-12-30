@@ -15,7 +15,10 @@ describe("response cache safety", () => {
   test("only permits deterministic requests for an explicit model", () => {
     expect(isResponseCacheEligible({ model: "provider/gpt-5.6-luna", temperature: 0, isAgent: false })).toBe(true)
     expect(isResponseCacheEligible({ model: undefined, temperature: 0, isAgent: false })).toBe(false)
+    expect(isResponseCacheEligible({ model: "nezcode/auto", temperature: 0, isAgent: false })).toBe(false)
     expect(isResponseCacheEligible({ model: "zen/auto", temperature: 0, isAgent: false })).toBe(false)
+    expect(isResponseCacheEligible({ model: "ZEN/Auto", temperature: 0, isAgent: false })).toBe(false)
+    expect(isResponseCacheEligible({ model: "auto", temperature: 0, isAgent: false })).toBe(false)
     expect(isResponseCacheEligible({ model: "provider/gpt-5.6-luna", temperature: undefined, isAgent: false })).toBe(false)
     expect(isResponseCacheEligible({ model: "provider/gpt-5.6-luna", temperature: 0, isAgent: true })).toBe(false)
   })

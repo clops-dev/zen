@@ -39,6 +39,7 @@ import { embeddedImage } from "../lib/message-normalizer"
 import { reevaluateDeviceSignal } from "../lib/abuse-signals"
 import { apiError, outOfCredits, topUpUrl } from "../lib/api-error"
 import { siteUrl } from "../lib/mailer"
+import { DEFAULT_MODEL, NAME, isOurModel } from "../lib/brand"
 import { accountState, MIN_REQUEST_USD, usdToDt } from "../lib/credits"
 
 export const gateway = new Hono()
@@ -291,16 +292,18 @@ gateway.get("/models", requireApiKey(), async (c) => {
   ])
 
   const fallbackAliases = [
-    { alias: "zen/auto", description: "Dynamic tier routing based on prompt intent" },
-    { alias: "zen/fast", description: "Fast, lightweight tier for quick completions" },
-    { alias: "zen/smart", description: "High-capability tier for complex reasoning and tools" },
-    { alias: "zen/reasoning", description: "Reasoning and deep architecture tasks" },
+    { alias: "nezcode/auto", description: "Dynamic tier routing based on prompt intent" },
+    { alias: "nezcode/fast", description: "Fast, lightweight tier for quick completions" },
+    { alias: "nezcode/smart", description: "High-capability tier for complex reasoning and tools" },
+    { alias: "nezcode/reasoning", description: "Reasoning and deep architecture tasks" },
   ]
-  const aliasesToUse = aliasRows && aliasRows.length > 0 ? aliasRows : fallbackAliases
+  // The old zen/* names still work, but nobody needs to see them.
+  const listed = aliasRows.filter((row: any) => !row.alias.startsWith("zen/"))
+  const aliasesToUse = listed.length > 0 ? listed : fallbackAliases
   const aliasEntries = aliasesToUse.map((a: any) => ({
     id: a.alias,
     object: "model",
-    owned_by: "zen",
+    owned_by: "nezcode",
     description: a.description,
   }))
 
@@ -412,7 +415,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
     return apiError(c, 400, "invalid_payload", "The request body is not a valid chat completion request.", { details: parsed.error.flatten() })
   }
   if (user.unverified) {
-    return apiError(c, 403, "email_not_verified", "Confirm your email address to start using ZenCode. Open the link we sent you, or ask for a new one.", {
+    return apiError(c, 403, "email_not_verified", `Confirm your email address to start using ${NAME}. Open the link we sent you, or ask for a new one.`, {
       verify_url: `${siteUrl()}/verify-email`,
     })
   }
@@ -424,7 +427,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
   const maxOutputTokens = max_tokens ?? 16384
 
   if (activeUser.role !== "admin" && !(await isCustomerModel(parsed.data.model))) {
-    return apiError(c, 404, "model_not_found", `Model ${JSON.stringify(parsed.data.model)} does not exist. Use zen/auto or another zen/ model.`)
+    return apiError(c, 404, "model_not_found", `Model ${JSON.stringify(parsed.data.model)} does not exist. Use ${DEFAULT_MODEL}.`)
   }
 
   // ---------------------------------------------------------------------------
@@ -462,7 +465,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
   })
   const cacheKey = hashPrompt(messages as any, {
     userId: user.id,
-    model: parsed.data.model ?? "zen/auto",
+    model: parsed.data.model ?? DEFAULT_MODEL,
     maxOutputTokens,
     temperature: temperature ?? -1,
   })
@@ -742,7 +745,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
             c.header("x-zen-model-switched", "true")
           }
           const reqModel = parsed.data.model
-          if (reqModel && !reqModel.startsWith("zen/") && target.label !== reqModel && `${target.providerName}/${target.modelId}` !== reqModel && target.modelId !== reqModel) {
+          if (reqModel && !isOurModel(reqModel) && target.label !== reqModel && `${target.providerName}/${target.modelId}` !== reqModel && target.modelId !== reqModel) {
             c.header("x-zen-model-substituted", "true")
             c.header("x-zen-model-requested", reqModel)
           }
@@ -981,7 +984,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
         console.warn(`[affinity] conversation ${convKey} switched from model ${activeAffinity.modelLabel} (${activeAffinity.modelRowId}) to ${target.label} (${target.modelRowId})`)
       }
       const reqModel = parsed.data.model
-      if (reqModel && !reqModel.startsWith("zen/") && target.label !== reqModel && `${target.providerName}/${target.modelId}` !== reqModel && target.modelId !== reqModel) {
+      if (reqModel && !isOurModel(reqModel) && target.label !== reqModel && `${target.providerName}/${target.modelId}` !== reqModel && target.modelId !== reqModel) {
         isSubstitutedStream = true
       }
 

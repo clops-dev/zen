@@ -5,6 +5,8 @@ import { deviceAuth } from "./routes/device-auth"
 import { gateway } from "./routes/gateway"
 import { web } from "./routes/web"
 import { account } from "./routes/account"
+import { pages } from "./routes/pages"
+import { NAME, PORTAL } from "./lib/brand"
 import { adminApi } from "./routes/admin-api"
 import { googleAuth } from "./routes/google-auth"
 import { userApi } from "./routes/user-api"
@@ -119,7 +121,7 @@ app.get("/metrics", (c) => {
 
 
 
-app.get("/", (c) => c.redirect("/zencode", 303))
+app.get("/", (c) => c.redirect(PORTAL, 303))
 
 app.onError((err, c) => {
   log.error("unhandled_error", { request_id: c.get("requestId"), path: c.req.path }, err)
@@ -169,6 +171,7 @@ app.route("/user-api", userApi)
 // device-pair page). The previous SSR admin surface at /admin was a
 // quick prototype — we removed it in favour of the React SPA at /admin2,
 // so redirect any old /admin bookmarks to the new surface.
+app.route("/", pages)
 app.route("/", account)
 app.route("/", web)
 
@@ -187,9 +190,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const spaDir = path.resolve(here, "..", "admin", "dist")
 
 // ---------------------------------------------------------------------------
-// Zencode user portal SPA (built by zencode/dist). Mounted at /zencode.
-// Vite is configured with `base: "/zencode/"` so built assets live at
-// /zencode/assets/... and the SPA client-side router handles /zencode/*.
+// Customer portal SPA (built by zencode/dist). Mounted at /nezcode.
+// Vite is configured with `base: "/nezcode/"` so built assets live at
+// /nezcode/assets/... and the SPA client-side router handles /nezcode/*.
 // ---------------------------------------------------------------------------
 const zencodeSpaDir = path.resolve(here, "..", "zencode", "dist")
 
@@ -212,8 +215,8 @@ function serveAsset(filePath: string): Response {
 }
 
 if (existsSync(zencodeSpaDir) && statSync(zencodeSpaDir).isDirectory()) {
-  app.get("/zencode/assets/*", (c) => {
-    const rel = c.req.path.replace(/^\/zencode\//, "")
+  app.get("/nezcode/assets/*", (c) => {
+    const rel = c.req.path.replace(/^\/nezcode\//, "")
     const filePath = path.join(zencodeSpaDir, rel)
     if (!filePath.startsWith(zencodeSpaDir)) return c.text("forbidden", 403)
     return serveAsset(filePath)
@@ -222,22 +225,22 @@ if (existsSync(zencodeSpaDir) && statSync(zencodeSpaDir).isDirectory()) {
   const zencodeIndex = Bun.file(path.join(zencodeSpaDir, "index.html"))
   const serveZencodeIndex = () =>
     new Response(zencodeIndex, { headers: { "content-type": "text/html; charset=utf-8" } })
-  app.get("/zencode", serveZencodeIndex)
-  app.get("/zencode/*", serveZencodeIndex)
+  app.get("/nezcode", serveZencodeIndex)
+  app.get("/nezcode/*", serveZencodeIndex)
 } else {
   const zencodeHolder = (c: any) =>
     c.html(
       `<!doctype html><meta charset=utf-8>
       <body style="background:#0c0a09;color:#fafaf9;font-family:system-ui;padding:48px">
-      <h1 style="color:#ef4444">Zencode SPA not built</h1>
+      <h1 style="color:#ef4444">${NAME} portal not built</h1>
       <p>Run the build once:</p>
       <pre style="background:#1c1917;color:#ef4444;padding:12px;border-radius:6px">cd zencode && npm install && npm run build</pre>
-      <p>After that, /zencode will serve the React SPA.</p>
+      <p>After that, ${PORTAL} will serve the React SPA.</p>
       </body>`,
       503,
     )
-  app.get("/zencode", zencodeHolder)
-  app.get("/zencode/*", zencodeHolder)
+  app.get("/nezcode", zencodeHolder)
+  app.get("/nezcode/*", zencodeHolder)
 }
 
 if (existsSync(spaDir) && statSync(spaDir).isDirectory()) {

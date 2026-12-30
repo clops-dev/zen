@@ -1,5 +1,6 @@
 import { Menu } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { LOGO, NAME } from '@/lib/brand';
 
 interface HeaderProps {
   onMenuClick: () => void;
@@ -12,7 +13,7 @@ export const Header = ({ onMenuClick, title, subtitle }: HeaderProps) => {
 
   const initials = user?.email
     ? user.email.slice(0, 2).toUpperCase()
-    : 'ZC';
+    : 'N';
 
   return (
     <header className="sticky top-0 z-30 bg-bg/80 backdrop-blur-sm border-b border-border">
@@ -26,12 +27,7 @@ export const Header = ({ onMenuClick, title, subtitle }: HeaderProps) => {
             <Menu size={20} />
           </button>
           <div className="lg:hidden flex items-center gap-2">
-            <div className="grid grid-cols-3 gap-0.5">
-              <div className="w-1.5 h-1.5 bg-brand" />
-              <div className="w-1.5 h-1.5 bg-brand/50" />
-              <div className="w-1.5 h-1.5 bg-brand" />
-            </div>
-            <span className="text-xs font-bold tracking-wider">ZENCODE</span>
+            <img src={LOGO} alt={NAME} className="h-4 w-auto" />
           </div>
           {title && (
             <div className="hidden lg:block">

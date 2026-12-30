@@ -223,7 +223,7 @@ Today's hot path does ≥ 7 sequential DB round-trips before dispatch: API-key l
 
 ## Client-side items (outside this repo, but they decide the "Cursor feel")
 
-The gateway can only *stop hurting* the experience. These live in the CLI/IDE client (`zencode`). Track them separately:
+The gateway can only *stop hurting* the experience. These live in the CLI/IDE client (NezCode). Track them separately:
 
 - [ ] **C1** Codebase indexing: tree-sitter chunking, embeddings via P6.1, a local vector store, and incremental re-indexing on file change.
 - [ ] **C2** Reliable **edit application**: search/replace or unified-diff format, plus a fast "apply" step with validation and retry.

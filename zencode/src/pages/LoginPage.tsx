@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import { LOGO, NAME, PAGES } from '@/lib/brand';
 
 const ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Authentication failed. Please try again.',
@@ -10,7 +11,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   profile_fetch_failed: 'Could not retrieve your Google profile. Please try again.',
   db_error: 'A database error occurred. Please try again later.',
   invalid_state: 'Authentication session expired. Please try again.',
-  device_code_expired: 'The CLI connection request expired. Run `zencode login` again.',
+  device_code_expired: 'The CLI connection request expired. Run `nezcode login` again.',
   access_denied: 'You denied access. Sign in with Google to continue.',
 };
 
@@ -42,14 +43,7 @@ export const LoginPage = () => {
 
         {/* Logo */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 mb-3">
-            <div className="grid grid-cols-3 gap-0.5">
-              {[1,0.5,1,0.3,1,0.5,1,0.3,1].map((op, i) => (
-                <div key={i} className="w-2 h-2 bg-brand" style={{ opacity: op }} />
-              ))}
-            </div>
-            <h1 className="text-xl font-bold tracking-widest">ZENCODE</h1>
-          </div>
+          <h1 className="mb-3"><img src={LOGO} alt={NAME} className="h-7 w-auto mx-auto" /></h1>
           <p className="text-xs text-fg-muted uppercase tracking-wider">
             Your account
           </p>
@@ -64,7 +58,7 @@ export const LoginPage = () => {
 
         <Card className="p-6">
           <div className="text-center mb-6">
-            <p className="text-sm font-medium">Sign in to Zencode</p>
+            <p className="text-sm font-medium">Sign in to {NAME}</p>
           </div>
 
           <a
@@ -82,7 +76,7 @@ export const LoginPage = () => {
 
           <p className="mt-5 text-center text-[11px] text-fg-subtle leading-relaxed">
             New here? <a href="/signup" className="text-brand hover:underline">Create an account</a>.
-            By signing in with Google for the first time, you accept the <a href="/terms" className="text-brand hover:underline">terms</a>.
+            By signing in with Google for the first time, you accept the <a href={PAGES.terms} className="text-brand hover:underline">terms</a>. Read <a href={PAGES.privacy} className="text-brand hover:underline">how we use your data</a>.
           </p>
         </Card>
 

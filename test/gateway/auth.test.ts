@@ -241,7 +241,7 @@ describe("rate limit", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "zen/auto",
+        model: "nezcode/auto",
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }),
@@ -272,7 +272,7 @@ describe("rate limit", () => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "zen/auto",
+          model: "nezcode/auto",
           messages: [{ role: "user", content: `hello ${i}` }],
           stream: false,
         }),
@@ -317,7 +317,7 @@ describe("credits and quota", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "zen/auto",
+        model: "nezcode/auto",
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }),
@@ -336,7 +336,7 @@ describe("credits and quota", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "zen/auto",
+        model: "nezcode/auto",
         messages: [{ role: "user", content: "hello" }],
         stream: false,
       }),
@@ -358,7 +358,7 @@ describe("credits and quota", () => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "zen/auto",
+          model: "nezcode/auto",
           messages: [{ role: "user", content: "hello" }],
           stream: false,
         }),

@@ -25,7 +25,7 @@ settings=(
   -e DATABASE_URL="postgresql://postgres:smoke@$name-db:5432/postgres"
   -e SESSION_SECRET="$(secret)" -e PROVIDER_KEY_SECRET="$(secret)"
   -e ADMIN_EMAIL=admin@example.com -e ADMIN_PASSWORD="$(secret)"
-  -e WEB_URL=https://zencode.example.com -e METRICS_BEARER_TOKEN=smoke
+  -e WEB_URL=https://nezcode.example.com -e METRICS_BEARER_TOKEN=smoke
 )
 
 # A wrong public address must stop the start, with a reason.
@@ -34,7 +34,7 @@ if refused=$(docker run --rm --network "$name" "${settings[@]}" -e APP_URL=http:
 fi
 grep -q "APP_URL must" <<<"$refused" || fail "no clear message for a bad APP_URL"
 
-docker run -d --name "$name-gw" --network "$name" -p "127.0.0.1:$port:8787" "${settings[@]}" -e APP_URL=https://zencode.example.com "$image" >/dev/null
+docker run -d --name "$name-gw" --network "$name" -p "127.0.0.1:$port:8787" "${settings[@]}" -e APP_URL=https://nezcode.example.com "$image" >/dev/null
 base="http://127.0.0.1:$port"
 for _ in $(seq 60); do curl -fsS "$base/readyz" >/dev/null 2>&1 && break; sleep 1; done
 expect() {
@@ -45,14 +45,16 @@ expect() {
 }
 expect 200 /readyz
 expect 200 /version
-expect 200 /zencode
+expect 200 /nezcode
+expect 200 /nezcode/privacy
+expect 200 /nezcode/brand/nezcode-icon.svg
 expect 200 /admin2
 expect 200 /signup
 expect 401 /metrics
 expect 200 /metrics -H "Authorization: Bearer smoke"
 expect 401 /v1/models
 # The sites are really in the image, not a placeholder page.
-for site in zencode admin2; do
+for site in nezcode admin2; do
   asset=$(curl -fsS "$base/$site" | grep -oE "/$site/assets/[^\"]+\.js" | head -1)
   [ -n "$asset" ] || fail "/$site has no script"
   expect 200 "$asset"

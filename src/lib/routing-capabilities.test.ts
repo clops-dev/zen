@@ -9,19 +9,19 @@ import {
 describe("P3.4, P3.5, P3.9: Aliases, Explicit Model Capabilities, and Quality Ranking", () => {
   test("findAliasTarget resolves stable aliases correctly", async () => {
     const auto = await findAliasTarget("zen/auto")
-    expect(auto?.alias).toBe("zen/auto")
+    expect(auto?.alias).toBe("nezcode/auto")
     expect(auto?.targetTier).toBeNull()
 
     const fast = await findAliasTarget("zen/fast")
-    expect(fast?.alias).toBe("zen/fast")
+    expect(fast?.alias).toBe("nezcode/fast")
     expect(fast?.targetTier).toBe("simple")
 
     const smart = await findAliasTarget("zen/smart")
-    expect(smart?.alias).toBe("zen/smart")
+    expect(smart?.alias).toBe("nezcode/smart")
     expect(smart?.targetTier).toBe("complex")
 
     const reasoning = await findAliasTarget("zen/reasoning")
-    expect(reasoning?.alias).toBe("zen/reasoning")
+    expect(reasoning?.alias).toBe("nezcode/reasoning")
     expect(reasoning?.targetTier).toBe("complex")
   })
 

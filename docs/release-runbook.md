@@ -2,7 +2,7 @@
 
 One Ubuntu 22.04 server. Caddy receives HTTPS and passes requests to the gateway, both in Docker. The PostgreSQL database is outside (Neon or another host).
 
-Replace `zencode.example.com` with the real domain everywhere. Every command runs in the folder of the repository on the server, `/opt/zen-gateway` below.
+Replace `nezcode.example.com` with the real domain everywhere. Every command runs in the folder of the repository on the server, `/opt/zen-gateway` below.
 
 ## 1. Settings
 
@@ -12,7 +12,7 @@ Two files, on the server only, readable by their owner only, never in git.
 
 | Name | Meaning |
 |---|---|
-| `SITE_ADDRESS` | The domain, for example `zencode.example.com`. Caddy gets its certificate. |
+| `SITE_ADDRESS` | The domain, for example `nezcode.example.com`. Caddy gets its certificate. |
 | `IMAGE` | The image in service. `start.sh` writes it. |
 
 `.env.production`, copied from `.env.example`. Put a value that contains `$`, `#` or a space between single quotes.
@@ -23,9 +23,9 @@ Two files, on the server only, readable by their owner only, never in git.
 | `SESSION_SECRET` | Signs sessions. 32 characters or more. `openssl rand -hex 32` | yes |
 | `PROVIDER_KEY_SECRET` | Encrypts provider keys in the database. 32 characters or more, not the same as `SESSION_SECRET`. If it is lost, enter the provider keys again. | yes |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The admin account. The password (8 characters or more, use 20) is applied at every start. | yes |
-| `APP_URL`, `WEB_URL` | `https://zencode.example.com`. Links in emails use it. The gateway refuses to start with an `http`, local or private address. | yes |
-| `RESEND_API_KEY`, `MAIL_FROM` | Emails. `MAIL_FROM` looks like `ZenCode <no-reply@zencode.example.com>`, on a domain verified in Resend. Without them nobody can verify an account. | yes, to accept customers |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL` | Google login. The callback is `https://zencode.example.com/auth/google/callback`. | no |
+| `APP_URL`, `WEB_URL` | `https://nezcode.example.com`. Links in emails use it. The gateway refuses to start with an `http`, local or private address. | yes |
+| `RESEND_API_KEY`, `MAIL_FROM` | Emails. `MAIL_FROM` looks like `NezCode <no-reply@nezcode.example.com>`, on a domain verified in Resend. Without them nobody can verify an account. | yes, to accept customers |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL` | Google login. The callback is `https://nezcode.example.com/auth/google/callback`. | no |
 | `METRICS_BEARER_TOKEN` | Opens `/metrics`. Without it `/metrics` answers 404. | no |
 | `ALERT_EMAIL` | Receives the alerts. Default: `ADMIN_EMAIL` | no |
 | `ALERT_HOURLY_USD`, `ALERT_DAILY_USD` | Spending that triggers an alert. Default 5 and 25 | no |
@@ -60,7 +60,7 @@ git clone <address of the repository> /opt/zen-gateway && cd /opt/zen-gateway
 git checkout release/1.0
 cp .env.example .env.production && chmod 600 .env.production
 nano .env.production
-echo 'SITE_ADDRESS=zencode.example.com' > .env.deploy && chmod 600 .env.deploy
+echo 'SITE_ADDRESS=nezcode.example.com' > .env.deploy && chmod 600 .env.deploy
 ```
 
 3. In every new shell, a short name for the long command:
@@ -79,16 +79,16 @@ scripts/docker-smoke.sh
 
 The gateway creates its tables at the first start. If it refuses to start, `zen logs gateway` gives the reason in one sentence.
 
-5. In the admin panel, `https://zencode.example.com/admin2`: set up the second factor, add the provider and its key, enable the paid models with their prices and give each tier a model. Then run the audit of section 7.
+5. In the admin panel, `https://nezcode.example.com/admin2`: set up the second factor, add the provider and its key, enable the paid models with their prices and give each tier a model. Then run the audit of section 7.
 6. In Payments, write the payment instructions. Sales stay closed until then.
 
 ## 3. Check
 
 ```bash
-curl -fsS https://zencode.example.com/livez     # the program runs
-curl -fsS https://zencode.example.com/readyz    # and it reaches the database
-curl -fsS https://zencode.example.com/version   # which version
-curl -s -o /dev/null -w '%{http_code}\n' https://zencode.example.com/metrics   # 404
+curl -fsS https://nezcode.example.com/livez     # the program runs
+curl -fsS https://nezcode.example.com/readyz    # and it reaches the database
+curl -fsS https://nezcode.example.com/version   # which version
+curl -s -o /dev/null -w '%{http_code}\n' https://nezcode.example.com/metrics   # 404
 ```
 
 Then once by hand: sign up with a real address, verify it, log in from the CLI, send a message, ask for a password reset.
@@ -96,8 +96,8 @@ Then once by hand: sign up with a real address, verify it, log in from the CLI, 
 A long answer must arrive word by word. With an API key in `ZEN_KEY`:
 
 ```bash
-curl -N https://zencode.example.com/v1/chat/completions -H "Authorization: Bearer $ZEN_KEY" -H 'Content-Type: application/json' \
-  -d '{"model":"zen/auto","stream":true,"messages":[{"role":"user","content":"Count to 300 in words."}]}'
+curl -N https://nezcode.example.com/v1/chat/completions -H "Authorization: Bearer $ZEN_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"nezcode/auto","stream":true,"messages":[{"role":"user","content":"Count to 300 in words."}]}'
 ```
 
 If you use another proxy, it needs the same three things as `Caddyfile`: no buffering, at least 180 seconds of silence allowed, bodies of 30 MB.
@@ -157,7 +157,7 @@ The `warnings` column may only say `cached input billed at the normal price`. Th
 
 ## 8. Alerts
 
-Server down: this needs a monitor outside the server. Create one (UptimeRobot, Better Stack or similar) on `https://zencode.example.com/readyz`, every minute, alert after 2 failures, with a warning for the certificate.
+Server down: this needs a monitor outside the server. Create one (UptimeRobot, Better Stack or similar) on `https://nezcode.example.com/readyz`, every minute, alert after 2 failures, with a warning for the certificate.
 
 Spending, errors, provider down, purchase waiting for more than a day: an email, repeated every 6 hours at most. With `crontab -e`:
 
@@ -187,7 +187,7 @@ Codes of errors: [api-errors.md](api-errors.md).
 With the API key of an admin account, on your own computer. It runs code written by the models: do not use the server.
 
 ```bash
-BENCH_API_KEY=... bun run bench:models --url https://zencode.example.com --models provider/model-a,provider/model-b --max-usd 2
+BENCH_API_KEY=... bun run bench:models --url https://nezcode.example.com --models provider/model-a,provider/model-b --max-usd 2
 ```
 
 In PowerShell, first `$env:BENCH_API_KEY = "..."`, then the command without its first word. The models must be enabled with their prices. The result is a table: success on 10 agent tasks, tool errors, speed, cost of a task in USD and DT, and how many tasks each credit pack buys. The bench stops before `--max-usd` is passed.

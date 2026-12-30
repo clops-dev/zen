@@ -7,7 +7,7 @@
     "state": "trial_active",
     "label": "Trial active",
     "balance": null,
-    "top_up_url": "https://zencode.example.com/zencode/app/credits",
+    "top_up_url": "https://zencode.example.com/nezcode/app/credits",
     "usage": {
       "last_30_days": {
         "requests": 1,

@@ -6,6 +6,7 @@
 import type { Context } from "hono"
 import { canSeeBalance } from "./credits"
 import { siteUrl } from "./mailer"
+import { PORTAL } from "./brand"
 
 const TYPES: Record<number, string> = {
   401: "authentication_error",
@@ -32,7 +33,7 @@ export function apiError(
   }, status)
 }
 
-export const topUpUrl = () => `${siteUrl()}/zencode/app/credits`
+export const topUpUrl = () => `${siteUrl()}${PORTAL}/app/credits`
 
 /** 402 for a balance that is used up. Someone who never paid had a trial, and
  * is told so without any amount. */

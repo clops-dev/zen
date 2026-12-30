@@ -26,4 +26,4 @@ The in-memory affinity store is a sliding one-hour TTL LRU (10,000 entries by de
 - `SHADOW_ROUTE_SAMPLE_RATE` (`0`): reserved for future shadow evaluation; no duplicate calls are made in this phase.
 - `DETERMINISTIC_ROUTING=1`: test-only deterministic choice among equal-quality candidates.
 
-Model aliases are stored in `model_aliases`: `zen/auto`, `zen/fast`, `zen/smart`, and `zen/reasoning`. Model metadata includes quality score, FIM support, tokenizer, and max output capacity. Token counts are estimates: `o200k` and `cl100k` use local tokenizers; Anthropic/Gemini use a 1.15 multiplier and `approx` uses 1.25.
+Model aliases are stored in `model_aliases`: `nezcode/auto`, `nezcode/fast`, `nezcode/smart`, and `nezcode/reasoning`. Beta clients still send the same names with `zen/`: `modelName` in `src/lib/brand.ts` translates them, and no list shows them. To change a target, edit the `nezcode/` row. Model metadata includes quality score, FIM support, tokenizer, and max output capacity. Token counts are estimates: `o200k` and `cl100k` use local tokenizers; Anthropic/Gemini use a 1.15 multiplier and `approx` uses 1.25.

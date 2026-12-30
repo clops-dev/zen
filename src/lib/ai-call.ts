@@ -1,3 +1,4 @@
+import { NAME } from "./brand"
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { createAnthropic } from "@ai-sdk/anthropic"
 import { streamText, generateText, tool, jsonSchema, type ModelMessage } from "ai"
@@ -1095,7 +1096,7 @@ export function buildOpenAICompatibleModel(target: RouteTarget) {
 
   const headers: Record<string, string> = {
     "HTTP-Referer": env.APP_URL,
-    "X-Title": "zen-gateway",
+    "X-Title": NAME,
   }
   // Azure / Foundry expect `api-key` (not Authorization: Bearer). Setting both
   // can confuse some gateways — use api-key only for Azure.

@@ -40,7 +40,7 @@ export const ApiKeysPage = () => {
         <div className="text-[10px] text-fg-subtle uppercase tracking-widest mb-1">~/api-keys</div>
         <h1 className="text-2xl font-bold tracking-tight">API keys</h1>
         <p className="text-sm text-fg-muted mt-1">
-          <code>zencode login</code> creates a key for each device. Revoke the key of a device you no longer use.
+          <code>nezcode login</code> creates a key for each device. Revoke the key of a device you no longer use.
         </p>
       </div>
 

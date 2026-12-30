@@ -38,7 +38,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("operations", () => {
       method: "POST",
       signal,
       headers: { ...bearerHeader(user.rawApiKey), "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "zen/auto", messages: [{ role: "user", content: "hello" }], max_tokens: 1000, ...body }),
+      body: JSON.stringify({ model: "nezcode/auto", messages: [{ role: "user", content: "hello" }], max_tokens: 1000, ...body }),
     })
 
   const adminPost = (path: string, body: unknown) =>
@@ -174,15 +174,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("operations", () => {
   // G-11
   // -------------------------------------------------------------------------
 
-  test("G-11: customers can call and list only zen aliases, administrators everything", async () => {
+  test("G-11: customers can call only our models and see only nezcode/ names, administrators everything", async () => {
     await only("metered")
     const user = await db.seedUser({ creditsDt: 100 })
-    for (const model of ["metered", "openai/gpt-4o", "zen/metered", "default"]) {
+    for (const model of ["metered", "openai/gpt-4o", "zen/metered", "nezcode/metered", "default"]) {
       const res = await chat(server.url, user, { model })
       expect(res.status).toBe(404)
       expect(((await res.json()) as any).error.code).toBe("model_not_found")
     }
-    for (const model of ["zen/auto", "auto", "ZEN/Auto", "zen/fast", undefined]) {
+    for (const model of ["nezcode/auto", "NezCode/Auto", "nezcode/fast", "auto", "zen/auto", "ZEN/Auto", "zen/fast", undefined]) {
       expect((await chat(server.url, user, { model })).status).toBe(200)
     }
     expect((await chat(server.url, admin, { model: "metered" })).status).toBe(200)
@@ -192,8 +192,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("operations", () => {
       return ((await res.json()) as any).data.map((m: any) => m.id) as string[]
     }
     const ids = await list(user)
-    expect(ids).toContain("zen/auto")
-    expect(ids.filter((id) => !id.startsWith("zen/"))).toEqual([])
+    expect(ids).toContain("nezcode/auto")
+    expect(ids.filter((id) => !id.startsWith("nezcode/"))).toEqual([])
     expect((await list(admin)).some((id) => id.endsWith("/metered"))).toBe(true)
   })
 

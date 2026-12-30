@@ -8,9 +8,9 @@ const __dirname = path.dirname(__filename);
 
 export default defineConfig({
   plugins: [react()],
-  // base is /zencode/ so that when the built SPA is served by the backend
-  // at /zencode, all asset references are correctly prefixed.
-  base: '/zencode/',
+  // base is /nezcode/ so that when the built SPA is served by the backend
+  // at /nezcode, all asset references are correctly prefixed.
+  base: '/nezcode/',
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -22,6 +22,8 @@ export default defineConfig({
     proxy: {
       // Forward auth, API, and gateway calls to the Bun backend during dev.
       '/auth': { target: 'http://localhost:8787', changeOrigin: true },
+      '/nezcode/brand': { target: 'http://localhost:8787', changeOrigin: true },
+      '/public-api': { target: 'http://localhost:8787', changeOrigin: true },
       '/user-api': { target: 'http://localhost:8787', changeOrigin: true },
       '/v1': { target: 'http://localhost:8787', changeOrigin: true },
     },

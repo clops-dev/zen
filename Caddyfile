@@ -12,7 +12,7 @@
 		max_size 30MB
 	}
 
-	@static path /zencode/assets/* /admin2/assets/*
+	@static path /nezcode/assets/* /admin2/assets/*
 	encode @static zstd gzip
 
 	reverse_proxy {$UPSTREAM:gateway:8787} {

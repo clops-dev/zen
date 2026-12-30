@@ -73,7 +73,7 @@ zen-gateway listening on :8787
 ## 5. Create a real user and test
 
 1. Open `http://localhost:8787/signup`, create a normal (non-admin) account.
-2. Log into `/zencode`, open **API keys**, create one, copy it — shown once.
+2. Log into `/nezcode`, open **API keys**, create one, copy it — shown once.
 3. Test the gateway directly:
    ```bash
    curl -X POST http://localhost:8787/v1/chat/completions \

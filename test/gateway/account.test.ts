@@ -20,7 +20,7 @@ describe("account pages", () => {
     setSql(db.sql)
     mail = startFakeMail()
     server = await startTestServer()
-    Object.assign(process.env, { RESEND_API_URL: mail.url, RESEND_API_KEY: "test-key", MAIL_FROM: "ZenCode <no-reply@example.com>", WEB_URL: server.url, HIBP_ENABLED: "false" })
+    Object.assign(process.env, { RESEND_API_URL: mail.url, RESEND_API_KEY: "test-key", MAIL_FROM: "NezCode <no-reply@example.com>", WEB_URL: server.url, HIBP_ENABLED: "false" })
     for (const name of ["log", "info", "warn", "error"] as const) {
       console[name] = (...args: unknown[]) => void logged.push(args.map(String).join(" "))
     }
@@ -77,7 +77,7 @@ describe("account pages", () => {
 
     const login = await form("/login", { email, password: "correct horse battery" })
     expect(login.status).toBe(303)
-    expect(login.headers.get("location")).toBe("/zencode/app/dashboard")
+    expect(login.headers.get("location")).toBe("/nezcode/app/dashboard")
     const cookie = cookieOf(login)
     expect((await fetch(server.url + "/user-api/me", { headers: { cookie } })).status).toBe(200)
 
@@ -165,7 +165,7 @@ describe("account pages", () => {
     const user = await db.seedUser({ password: "correct horse battery" })
     for (const redirect of ["//evil.example", "/\\evil.example", "https://evil.example", "/\t/evil.example"]) {
       const res = await form("/login", { email: user.email, password: "correct horse battery", redirect })
-      expect(res.headers.get("location")).toBe("/zencode/app/dashboard")
+      expect(res.headers.get("location")).toBe("/nezcode/app/dashboard")
     }
   })
 })

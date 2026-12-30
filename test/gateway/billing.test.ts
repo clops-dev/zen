@@ -54,7 +54,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("billing", () => {
     return fetch(server.url + "/v1/chat/completions", {
       method: "POST",
       headers: { ...bearerHeader(user.rawApiKey), "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "zen/auto", messages: [{ role: "user", content: "hello" }], max_tokens: 1000, ...body }),
+      body: JSON.stringify({ model: "nezcode/auto", messages: [{ role: "user", content: "hello" }], max_tokens: 1000, ...body }),
       ...init,
     })
   }

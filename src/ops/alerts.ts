@@ -6,6 +6,7 @@
  * It cannot tell that the whole server is down: that needs an outside monitor
  * on /readyz (docs/release-runbook.md).
  */
+import { NAME } from "../lib/brand"
 import { env } from "../lib/env"
 import { sql } from "../lib/db"
 import { mailer, siteUrl } from "../lib/mailer"
@@ -46,7 +47,7 @@ export async function sendAlerts(to: string): Promise<string[]> {
   if (fresh.length === 0) return []
   const lines = [...fresh.map((item) => `- ${item.text}`), "", `Admin panel: ${siteUrl()}/admin2`]
   const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-  await mailer.send({ to, subject: `[zen-gateway] ${fresh.length} alert(s)`, text: lines.join("\n"), html: `<pre>${escape(lines.join("\n"))}</pre>` })
+  await mailer.send({ to, subject: `[${NAME}] ${fresh.length} alert(s)`, text: lines.join("\n"), html: `<pre>${escape(lines.join("\n"))}</pre>` })
   // Only after the mail left, so that a mail outage does not hide an alert.
   for (const item of fresh) {
     await sql`INSERT INTO app_settings (key, value) VALUES (${`alert:${item.name}`}, ${item.text})

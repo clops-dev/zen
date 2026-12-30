@@ -42,7 +42,7 @@ describe("error contract", () => {
     fetch(server.url + "/v1/chat/completions", {
       method: "POST",
       headers: { ...bearerHeader(key), "Content-Type": "application/json", ...(stream ? { Accept: "text/event-stream" } : {}), ...headers },
-      body: JSON.stringify({ model: "zen/auto", messages: [{ role: "user", content: "hello" }], stream, ...body }),
+      body: JSON.stringify({ model: "nezcode/auto", messages: [{ role: "user", content: "hello" }], stream, ...body }),
     })
 
   async function check(res: Response, status: number, code: string) {
@@ -52,7 +52,7 @@ describe("error contract", () => {
     expect(typeof body.error.message).toBe("string")
     expect(typeof body.error.type).toBe("string")
     if (status === 429 || status === 503) expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1)
-    if (status === 402) expect(body.error.top_up_url).toMatch(/^https?:\/\/.+\/zencode\/app\/credits$/)
+    if (status === 402) expect(body.error.top_up_url).toMatch(/^https?:\/\/.+\/nezcode\/app\/credits$/)
     return body.error
   }
 

@@ -5,6 +5,7 @@
  *
  * Mail contents hold one-time links: never log them.
  */
+import { NAME } from "./brand"
 import { env } from "./env"
 import { escape } from "./html"
 import { log } from "./logger"
@@ -68,8 +69,8 @@ function texts(notice: Notice, lang: Lang): Text {
   switch (notice.kind) {
     case "verify":
       return fr
-        ? { subject: "Confirmez votre adresse email", body: ["Bienvenue sur ZenCode.", "Confirmez votre adresse pour activer votre essai. Le lien est valable 24 heures.", "Si vous n'avez pas créé de compte, ignorez ce message."], action: "Confirmer mon adresse" }
-        : { subject: "Confirm your email address", body: ["Welcome to ZenCode.", "Confirm your address to start your trial. The link is valid for 24 hours.", "If you did not create an account, ignore this message."], action: "Confirm my address" }
+        ? { subject: "Confirmez votre adresse email", body: [`Bienvenue sur ${NAME}.`, "Confirmez votre adresse pour activer votre essai. Le lien est valable 24 heures.", "Si vous n'avez pas créé de compte, ignorez ce message."], action: "Confirmer mon adresse" }
+        : { subject: "Confirm your email address", body: [`Welcome to ${NAME}.`, "Confirm your address to start your trial. The link is valid for 24 hours.", "If you did not create an account, ignore this message."], action: "Confirm my address" }
     case "reset":
       return fr
         ? { subject: "Réinitialisez votre mot de passe", body: ["Vous avez demandé un nouveau mot de passe. Le lien est valable 1 heure.", "Si ce n'était pas vous, ignorez ce message : votre mot de passe ne change pas."], action: "Choisir un mot de passe" }

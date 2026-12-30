@@ -11,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { LOGO, NAME } from '@/lib/brand';
 import { useAuth } from '@/hooks/useAuth';
 
 interface SidebarProps {
@@ -23,7 +24,7 @@ const navItems = [
   { to: '/app/usage',      icon: Activity,        label: 'Usage',     glyph: '▤' },
   { to: '/app/credits',    icon: Coins,           label: 'Credits',   glyph: '◎' },
   { to: '/app/api-keys',   icon: KeyRound,        label: 'API keys',  glyph: '⚿' },
-  { to: '/app/cli',        icon: Terminal,        label: 'CLI',       glyph: '❯' },
+  { to: '/app/cli',        icon: Terminal,        label: 'Install',       glyph: '❯' },
   { to: '/app/settings',   icon: Settings,        label: 'Settings',  glyph: '⚙' },
 ];
 
@@ -32,7 +33,7 @@ export const Sidebar = ({ open, onClose }: SidebarProps) => {
 
   const initials = user?.email
     ? user.email.slice(0, 2).toUpperCase()
-    : 'ZC';
+    : 'N';
 
   const paid = user?.balance_visible === true || user?.has_purchased_credits === true;
   const creditBalance = paid ? (user?.credit_balance_dt ?? 0) : 0;
@@ -62,23 +63,7 @@ export const Sidebar = ({ open, onClose }: SidebarProps) => {
       >
         {/* Logo */}
         <div className="h-14 px-4 flex items-center gap-2 border-b border-border">
-          <div className="flex items-center gap-0.5">
-            {/* Pixel Z logo */}
-            <div className="grid grid-cols-3 gap-0.5">
-              <div className="w-1.5 h-1.5 bg-brand" />
-              <div className="w-1.5 h-1.5 bg-brand/50" />
-              <div className="w-1.5 h-1.5 bg-brand" />
-              <div className="w-1.5 h-1.5 bg-brand/30" />
-              <div className="w-1.5 h-1.5 bg-brand" />
-              <div className="w-1.5 h-1.5 bg-brand/50" />
-              <div className="w-1.5 h-1.5 bg-brand" />
-              <div className="w-1.5 h-1.5 bg-brand/30" />
-              <div className="w-1.5 h-1.5 bg-brand" />
-            </div>
-          </div>
-          <div>
-            <div className="text-sm font-bold tracking-wider">ZENCODE</div>
-          </div>
+          <img src={LOGO} alt={NAME} className="h-5 w-auto" />
         </div>
 
         {/* Navigation */}

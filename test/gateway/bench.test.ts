@@ -108,7 +108,7 @@ describe("model bench", () => {
     const refusal = (models: string[], key?: string) => run(models, 1, key).then(() => "accepted", (err: Error) => err.message)
     expect(await refusal(["unpriced"])).toContain("no price")
     expect(await refusal(["missing"])).toContain("bench/good")
-    // A customer key does not see the models behind zen/auto.
+    // A customer key does not see the models behind nezcode/auto.
     expect(await refusal(["good"], (await db.seedUser()).rawApiKey)).toContain("not an enabled model")
   })
 
