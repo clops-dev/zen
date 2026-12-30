@@ -7,17 +7,17 @@ import { useToast } from "../ui/Toast"
 
 export function ApiKeysPage() {
   const q = useQuery({ queryKey: ["api-keys"], queryFn: listApiKeys })
-  const users = useQuery({ queryKey: ["users"], queryFn: listUsers })
+  const users = useQuery({ queryKey: ["users", "pick"], queryFn: () => listUsers() })
   const combos = useQuery({ queryKey: ["combos"], queryFn: listCombos })
   const [open, setOpen] = useState(false)
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">API keys</h1>
-          <p className="text-muted text-sm mt-0.5">
-            Long-lived machine credentials. The raw key is shown once at creation — store it immediately.
+          <h1>API keys</h1>
+          <p className="text-muted mt-1 max-w-[68ch]">
+            One key for each device of a customer. A new key is shown only once.
           </p>
         </div>
         <button className="btn-primary" onClick={() => setOpen(true)}>
@@ -25,7 +25,7 @@ export function ApiKeysPage() {
         </button>
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="table-clean">
           <thead>
             <tr>
@@ -42,8 +42,8 @@ export function ApiKeysPage() {
             {(q.data?.keys ?? []).map((k) => (
               <tr key={k.id}>
                 <td>
-                  <code className="text-xs">{k.key_prefix}…</code>
-                  {k.label && <div className="text-xs text-muted">{k.label}</div>}
+                  <code className="text-sm">{k.key_prefix}…</code>
+                  {k.label && <div className="text-sm text-muted">{k.label}</div>}
                 </td>
                 <td>{k.user_email}</td>
                 <td>{k.combo_name ?? <span className="text-muted">—</span>}</td>
@@ -128,13 +128,13 @@ function RevokeBtn({ id }: { id: string }) {
 
 function showKeyModal(key: string, prefix: string) {
   const html = `
-    <div style="font-family:system-ui;padding:24px;background:#000;color:#fafafa;border:1px solid #262626;border-radius:8px;max-width:480px">
-      <h3 style="color:#ef4444;margin:0 0 12px">New API key</h3>
-      <p style="color:#8c8c8c;font-size:13px;margin:0 0 8px">Copy this key now — it will not be shown again.</p>
-      <code id="k" style="display:block;background:#0c0c0c;color:#fafafa;padding:12px;border:1px solid #262626;border-radius:6px;word-break:break-all;font-family:ui-monospace,monospace;font-size:13px"></code>
-      <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">
-        <button id="cp" style="padding:6px 14px;border-radius:6px;background:#ef4444;color:#fff;border:0;cursor:pointer;font-weight:600">Copy</button>
-        <button id="ok" style="padding:6px 14px;border-radius:6px;background:#0c0c0c;color:#fafafa;border:1px solid #404040;cursor:pointer">Done</button>
+    <div class="card p-6 max-w-md">
+      <h3 class="text-xl mb-1">New API key</h3>
+      <p class="text-muted mb-3">Copy it now. It is not shown again.</p>
+      <code id="k" class="block p-3 rounded-lg bg-soft break-all"></code>
+      <div class="flex justify-end gap-2 mt-4">
+        <button id="cp" class="btn-primary">Copy</button>
+        <button id="ok" class="btn">Done</button>
       </div>
     </div>`
   const wrap = document.createElement("div")
@@ -160,10 +160,13 @@ function CreateKeyDialog({
   users: any[]
   combos: any[]
 }) {
-  const [userId, setUserId] = useState(users[0]?.id ?? "")
+  const [picked, setUserId] = useState("")
+  // The list arrives after the first render: the first person is shown, so use them.
+  const userId = picked || (users[0]?.id ?? "")
   const [label, setLabel] = useState("")
   const [comboId, setComboId] = useState<string>("")
   const qc = useQueryClient()
+  const toast = useToast()
   return (
     <Modal
       open={open}
@@ -185,7 +188,9 @@ function CreateKeyDialog({
                 qc.invalidateQueries({ queryKey: ["api-keys"] })
                 onClose()
                 showKeyModal(r.api_key, r.prefix)
-              } catch {}
+              } catch (err: any) {
+                toast("error", err?.message ?? "The key could not be created")
+              }
             }}
           >
             <Plus className="size-4" /> Create key
@@ -204,7 +209,7 @@ function CreateKeyDialog({
         </label>
         <label className="flex flex-col gap-1">
           <span className="label">Label</span>
-          <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="zen code cli - laptop" />
+          <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="laptop" />
         </label>
         <label className="flex flex-col gap-1">
           <span className="label">Attach combo</span>

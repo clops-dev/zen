@@ -20,9 +20,9 @@ export function AuditPage() {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Audit log</h1>
-        <p className="text-muted text-sm mt-0.5">
-          Every admin mutation is recorded here. Actor, action, resource, IP, and result.
+        <h1>Audit log</h1>
+        <p className="text-muted mt-1 max-w-[68ch]">
+          Who did what in the back office, and when.
         </p>
       </div>
 
@@ -49,7 +49,7 @@ export function AuditPage() {
         </label>
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="table-clean">
           <thead>
             <tr>
@@ -65,17 +65,17 @@ export function AuditPage() {
           <tbody>
             {(q.data?.events ?? []).map((e) => (
               <tr key={e.id}>
-                <td className="text-xs">{new Date(e.created_at).toLocaleString()}</td>
-                <td className="text-xs">{e.actor_email ?? <span className="text-muted">system</span>}</td>
-                <td><code className="text-xs">{e.action}</code></td>
+                <td className="text-sm">{new Date(e.created_at).toLocaleString()}</td>
+                <td className="text-sm">{e.actor_email ?? <span className="text-muted">system</span>}</td>
+                <td><code className="text-sm">{e.action}</code></td>
                 <td><span className="chip chip-muted">{e.resource}</span></td>
                 <td>
                   <span className={clsx("chip", e.result === "success" ? "chip-good" : e.result === "failure" ? "chip-bad" : "chip-muted")}>
                     {e.result}
                   </span>
                 </td>
-                <td className="text-xs font-mono">{e.ip ?? "—"}</td>
-                <td className="text-xs max-w-md truncate">
+                <td className="text-sm font-mono">{e.ip ?? "—"}</td>
+                <td className="text-sm max-w-md truncate">
                   <code>{JSON.stringify(e.metadata)}</code>
                 </td>
               </tr>

@@ -29,6 +29,8 @@ const CAP_KEYS = [
   ["supports_fim", "FIM"],
 ] as const
 
+const price = (value: unknown) => `$${Number(Number(value).toFixed(4))}`
+
 export function ModelsPage() {
   const q = useQuery({ queryKey: ["models"], queryFn: listModels })
   const provs = useQuery({ queryKey: ["providers"], queryFn: listProviders })
@@ -37,11 +39,11 @@ export function ModelsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Models</h1>
-          <p className="text-muted text-sm mt-0.5">
-            Register a specific model id on each provider. OpenRouter models feature automatic metadata population.
+          <h1>Models</h1>
+          <p className="text-muted mt-1 max-w-[68ch]">
+            The AI models you can route requests to, with what they cost you.
           </p>
         </div>
         <button
@@ -53,15 +55,14 @@ export function ModelsPage() {
         </button>
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="table-clean">
           <thead>
             <tr>
               <th>Provider</th>
-              <th>Model id</th>
+              <th>Model</th>
               <th>Capabilities</th>
-              <th>$/1M in/out</th>
-              <th>Cache Read/Write</th>
+              <th>Cost for 1M tokens</th>
               <th>Context</th>
               <th>Status</th>
               <th className="text-right">Actions</th>
@@ -76,41 +77,27 @@ export function ModelsPage() {
                     <span className="chip chip-muted">{m.provider_name}</span>
                   </td>
                   <td>
-                    <div className="font-mono text-xs">{m.model_id}</div>
-                    {m.label && <div className="text-xs text-muted">{m.label}</div>}
+                    <div className="font-mono text-sm">{m.model_id}</div>
+                    {m.label && <div className="text-sm text-muted">{m.label}</div>}
                     {m.metadata_synced_at && (
-                      <div className="text-[10px] text-muted font-mono mt-0.5">
+                      <div className="text-sm text-muted font-mono mt-0.5">
                         Synced: {new Date(m.metadata_synced_at).toLocaleDateString()}
                       </div>
                     )}
                   </td>
                   <td>
-                    <div className="flex flex-wrap gap-1">
-                      {CAP_KEYS.map(([k, label]) =>
-                        (m as any)[k] ? (
-                          <span key={k} className="chip chip-accent text-[10px] py-0">
-                            {label}
-                          </span>
-                        ) : null,
-                      )}
-                    </div>
+                    <span className="text-sm text-muted">{CAP_KEYS.filter(([k]) => (m as any)[k]).map(([, label]) => label).join(", ")}</span>
                   </td>
-                  <td className="font-mono text-xs">
-                    ${Number(m.input_price_per_1m).toFixed(4)} / ${Number(m.output_price_per_1m).toFixed(4)}
-                    {Number(m.request_price_flat) > 0 && (
-                      <div className="text-[10px] text-muted">+${Number(m.request_price_flat).toFixed(4)}/req</div>
+                  <td className="whitespace-nowrap">
+                    {price(m.input_price_per_1m)} in, {price(m.output_price_per_1m)} out
+                    {Number(m.request_price_flat) > 0 && <div className="text-sm text-muted">and {price(m.request_price_flat)} per request</div>}
+                    {(m.input_cache_read_price_per_1m != null || m.input_cache_write_price_per_1m != null) && (
+                      <div className="text-sm text-muted">
+                        Cache: {[m.input_cache_read_price_per_1m != null && `${price(m.input_cache_read_price_per_1m)} read`, m.input_cache_write_price_per_1m != null && `${price(m.input_cache_write_price_per_1m)} write`].filter(Boolean).join(", ")}
+                      </div>
                     )}
                   </td>
-                  <td className="font-mono text-xs text-muted">
-                    {m.input_cache_read_price_per_1m != null
-                      ? `$${Number(m.input_cache_read_price_per_1m).toFixed(4)}`
-                      : "—"}
-                    {" / "}
-                    {m.input_cache_write_price_per_1m != null
-                      ? `$${Number(m.input_cache_write_price_per_1m).toFixed(4)}`
-                      : "—"}
-                  </td>
-                  <td>{m.context_window ?? "—"}</td>
+                  <td>{m.context_window?.toLocaleString("en-US") ?? "—"}</td>
                   <td>
                     <span className={m.enabled ? "chip chip-good" : "chip chip-muted"}>
                       {m.enabled ? "on" : "off"}
@@ -133,7 +120,7 @@ export function ModelsPage() {
             })}
             {(q.data?.models ?? []).length === 0 && !q.isLoading && (
               <tr>
-                <td colSpan={8} className="text-center text-muted py-12">
+                <td colSpan={7} className="text-center text-muted py-12">
                   Add a provider first, then register a model here.
                 </td>
               </tr>
@@ -425,18 +412,18 @@ function ModelDialog({
     >
       <form id="model-form" onSubmit={submit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {overridesWarning && (
-          <div className="md:col-span-2 p-3 bg-amber-500/10 border border-amber-500/30 text-amber-400 rounded text-xs flex items-center gap-2">
+          <div className="md:col-span-2 p-3 border border-warn text-warn rounded text-sm flex items-center gap-2">
             <AlertTriangle className="size-4 shrink-0" />
             <span>{overridesWarning}</span>
           </div>
         )}
         {fetchError && (
-          <div className="md:col-span-2 p-3 bg-red-500/10 border border-red-500/30 text-red-400 rounded text-xs flex items-center justify-between gap-2">
+          <div className="md:col-span-2 p-3 border border-bad text-bad rounded text-sm flex items-center justify-between gap-2">
             <span>{fetchError}</span>
             {isOpenRouter && (
               <button
                 type="button"
-                className="btn-ghost text-xs underline py-0 px-1"
+                className="btn-ghost text-sm underline py-0 px-1"
                 onClick={() => handleFetchOpenRouter()}
               >
                 Retry
@@ -490,7 +477,7 @@ function ModelDialog({
             )}
           </div>
           {isOpenRouter && metadataSyncedAt && (
-            <div className="text-xs text-emerald-400 mt-1 flex items-center gap-1">
+            <div className="text-sm text-good mt-1 flex items-center gap-1">
               ✓ Prices and tools automatically fetched from OpenRouter
             </div>
           )}

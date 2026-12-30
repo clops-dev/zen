@@ -17,11 +17,11 @@ export function RoutingPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Routing</h1>
-          <p className="text-muted text-sm mt-0.5">
-            Pick which model(s) serve each complexity tier. The gateway picks a route by weight when several are configured.
+          <h1>Routing</h1>
+          <p className="text-muted mt-1 max-w-[68ch]">
+            Which model answers each kind of request, from trivial to complex. With several models, the weight decides how often each one is used.
           </p>
         </div>
         <button className="btn-primary" onClick={() => setOpen(true)}>
@@ -37,7 +37,7 @@ export function RoutingPage() {
               <div className="flex items-center justify-between px-5 py-3 border-b border-line">
                 <div className="flex items-center gap-2">
                   <span className={clsx("chip", tierColor(t))}>{t}</span>
-                  <span className="text-xs text-muted">{routes.length} route{routes.length === 1 ? "" : "s"}</span>
+                  <span className="text-sm text-muted">{routes.length} route{routes.length === 1 ? "" : "s"}</span>
                 </div>
                 <button className="btn-ghost" onClick={() => { setTier(t); setOpen(true) }}>
                   <Plus className="size-4" />
@@ -51,7 +51,7 @@ export function RoutingPage() {
                   <div key={r.id} className="flex items-center gap-3 px-5 py-3">
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-medium truncate">{r.label || r.model_id}</div>
-                      <div className="font-mono text-xs text-muted truncate">{r.provider_name} / {r.model_id}</div>
+                      <div className="font-mono text-sm text-muted truncate">{r.provider_name} / {r.model_id}</div>
                     </div>
                     <span className="chip chip-muted">w={r.weight}</span>
                     <ToggleBtn id={r.id} enabled={r.enabled} />
@@ -183,7 +183,7 @@ function NewRouteDialog({
               </option>
             ))}
           </select>
-          <span className="text-xs text-muted">
+          <span className="text-sm text-muted">
             Select an active model configured in the Models registry.
           </span>
         </label>
@@ -191,7 +191,7 @@ function NewRouteDialog({
         <div className="flex flex-col gap-2 col-span-2">
           <div className="flex items-center justify-between">
             <span className="label">Tiers</span>
-            <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer select-none">
+            <label className="flex items-center gap-1.5 text-sm text-muted cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={selectedTiers.length === TIERS.length}
@@ -211,8 +211,8 @@ function NewRouteDialog({
                 className={clsx(
                   "flex items-center gap-2 p-2.5 rounded-md border cursor-pointer text-sm font-medium transition-colors",
                   selectedTiers.includes(t)
-                    ? "border-accent bg-accent/10 text-primary"
-                    : "border-line bg-surface text-muted hover:border-line-hover"
+                    ? "border-accent bg-accent/10 text-text"
+                    : "border-line bg-bg text-muted hover:border-line-strong"
                 )}
               >
                 <input

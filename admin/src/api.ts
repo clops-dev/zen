@@ -171,6 +171,8 @@ export type User = {
 }
 
 export type AdminBillingOverview = {
+  /** Paid by customers. The other credit totals also count the free ones. */
+  paid_dt: number
   total_credit_sales_dt: number
   total_credits_sold_usd: number
   total_ai_usage_cost_usd: number
@@ -249,6 +251,20 @@ export const verifyMfa = (mfaTicket: string, code: string, recovery = false) =>
     body: JSON.stringify(recovery
       ? { mfa_ticket: mfaTicket, recovery_code: code }
       : { mfa_ticket: mfaTicket, totp_code: code }),
+  })
+
+/** The first sign-in of an admin, who must have a second factor. */
+export const setupMfa = (ticket: string) =>
+  request<{ secret: string; otpauth_uri: string; recovery_codes: string[] }>("/v1/auth/mfa/setup", {
+    method: "POST",
+    body: JSON.stringify({ mfa_ticket: ticket }),
+  })
+
+/** Turns the second factor on and signs in. */
+export const enableMfa = (ticket: string, code: string) =>
+  request<{ message: string }>("/v1/auth/mfa/enable", {
+    method: "POST",
+    body: JSON.stringify({ mfa_ticket: ticket, code }),
   })
 
 export const logout = async () => {
@@ -377,6 +393,9 @@ export const listAudit = (q: Record<string, string | number | undefined>) => {
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") usp.set(k, String(v))
   return request<{ events: AuditEvent[] }>(`/admin-api/audit?${usp.toString()}`)
 }
+
+/** The packs on sale and the price of 1 USD of AI usage, in DT. */
+export const creditPackages = () => request<{ packages: { dt: number; usd: number }[]; dt_per_usd: number }>("/admin-api/credit-packages")
 
 export const walletSummary = () => request<WalletSummary>("/admin-api/wallet/summary")
 
@@ -519,4 +538,4 @@ export const actOnFlaggedAccount = (userId: string, action: "approve" | "freeze_
   request<{ success: boolean; action: string }>(`/admin-api/flagged-accounts/${userId}/action`, {
     method: "POST",
     body: JSON.stringify({ action }),
-  })
+  })

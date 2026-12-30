@@ -30,7 +30,7 @@ export function Modal({
   const width = size === "xl" ? "max-w-4xl" : size === "lg" ? "max-w-2xl" : "max-w-lg"
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-40 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
       <div
         className={`card w-full ${width} shadow-pop max-h-[90vh] flex flex-col`}
         onClick={(e) => e.stopPropagation()}
@@ -41,7 +41,7 @@ export function Modal({
             <X className="size-4" />
           </button>
         </div>
-        <div className="px-5 py-4 overflow-y-auto scroll-y">{children}</div>
+        <div className="px-5 py-4 overflow-y-auto">{children}</div>
         {footer && (
           <div className="px-5 py-3 border-t border-line flex items-center justify-end gap-2">{footer}</div>
         )}

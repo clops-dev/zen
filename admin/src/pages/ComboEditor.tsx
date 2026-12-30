@@ -112,10 +112,10 @@ export function ComboEditor() {
     <form onSubmit={submit} className="flex flex-col gap-6 max-w-5xl">
       <div className="flex items-center justify-between">
         <div>
-          <Link to="/combos" className="text-xs text-muted hover:text-accent flex items-center gap-1">
+          <Link to="/combos" className="text-sm text-muted hover:text-accent flex items-center gap-1">
             <ArrowLeft className="size-3" /> Back to combos
           </Link>
-          <h1 className="text-2xl font-semibold tracking-tight mt-1">
+          <h1 className="mt-1">
             {isNew ? "New combo" : combo.data?.combo?.name ?? "Edit combo"}
           </h1>
         </div>
@@ -162,7 +162,7 @@ export function ComboEditor() {
               }
             >
               <div className="font-medium">{s.label}</div>
-              <div className="text-xs text-muted mt-1">{s.desc}</div>
+              <div className="text-sm text-muted mt-1">{s.desc}</div>
             </button>
           ))}
         </div>
@@ -238,7 +238,7 @@ function Section({ title, children, hint }: { title: string; children: React.Rea
     <section className="card p-5">
       <div className="flex items-baseline justify-between mb-3">
         <h2 className="font-semibold">{title}</h2>
-        {hint && <span className="text-xs text-muted">{hint}</span>}
+        {hint && <span className="text-sm text-muted">{hint}</span>}
       </div>
       {children}
     </section>
@@ -272,7 +272,7 @@ function MultiList({
   }
   if (options.length === 0) return <div className="text-sm text-muted">No items available.</div>
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-72 overflow-y-auto scroll-y">
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
       {options.map((o) => (
         <button
           type="button"
@@ -286,7 +286,7 @@ function MultiList({
           <input type="checkbox" readOnly checked={selected.includes(o.value)} className="shrink-0" />
           <div className="min-w-0">
             <div className="text-sm font-medium truncate">{o.label}</div>
-            <div className="text-xs text-muted truncate font-mono">{o.sub}</div>
+            <div className="text-sm text-muted truncate font-mono">{o.sub}</div>
           </div>
         </button>
       ))}

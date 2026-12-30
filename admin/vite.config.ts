@@ -17,6 +17,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/admin-api": "http://localhost:8787",
+      "/nezcode/brand": "http://localhost:8787",
       "/v1/auth": "http://localhost:8787",
       "/login": "http://localhost:8787",
       "/logout": "http://localhost:8787",

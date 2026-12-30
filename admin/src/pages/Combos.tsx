@@ -12,15 +12,13 @@ export function CombosPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
             Combos
-            <span className="chip chip-accent text-[10px]">NEW</span>
           </h1>
-          <p className="text-muted text-sm mt-0.5 max-w-2xl">
-            A Combo is a reusable AI configuration bundle — providers, models, routing strategy, request defaults,
-            rate limits, and budget caps. Attach a Combo to an API key and the gateway enforces it for that key's traffic.
+          <p className="text-muted mt-1 max-w-[68ch] max-w-2xl">
+            A saved set of providers, models and limits. Attach one to an API key to apply it to that key only.
           </p>
         </div>
         <div className="flex gap-2">
@@ -35,7 +33,7 @@ export function CombosPage() {
 
       <Templates q={q} />
 
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="table-clean">
           <thead>
             <tr>
@@ -56,9 +54,9 @@ export function CombosPage() {
                   <Link to={`/combos/${c.id}`} className="font-medium hover:text-accent">
                     {c.name}
                   </Link>
-                  {c.description && <div className="text-xs text-muted mt-0.5 line-clamp-1">{c.description}</div>}
+                  {c.description && <div className="text-sm text-muted mt-0.5 line-clamp-1">{c.description}</div>}
                 </td>
-                <td><code className="text-xs">{c.slug}</code></td>
+                <td><code className="text-sm">{c.slug}</code></td>
                 <td><span className="chip chip-accent">{c.routing_strategy}</span></td>
                 <td>{c.rate_limit_rpm || "—"}</td>
                 <td>{c.monthly_token_cap ? c.monthly_token_cap.toLocaleString() : "—"}</td>
@@ -101,7 +99,7 @@ function Templates({ q }: { q: any }) {
       <div className="flex items-center gap-2 mb-2">
         <Sparkles className="size-4 text-accent" />
         <h2 className="text-sm font-semibold">Starter templates</h2>
-        <span className="text-xs text-muted">Click to clone and customise</span>
+        <span className="text-sm text-muted">Click to clone and customise</span>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
         {templates.map((c: any) => (
@@ -114,10 +112,10 @@ function Templates({ q }: { q: any }) {
               <div className="font-medium group-hover:text-accent">{c.name}</div>
               <Boxes className="size-4 text-muted group-hover:text-accent" />
             </div>
-            <p className="text-xs text-muted mt-1 line-clamp-3 min-h-[3em]">{c.description}</p>
+            <p className="text-sm text-muted mt-1 line-clamp-3 min-h-[3em]">{c.description}</p>
             <div className="mt-3 flex items-center justify-between">
               <span className="chip chip-accent">{c.routing_strategy}</span>
-              <span className="text-xs text-muted">clone →</span>
+              <span className="text-sm text-muted">clone →</span>
             </div>
           </Link>
         ))}

@@ -1,225 +1,93 @@
 import { useState } from "react"
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { listFlaggedAccounts, actOnFlaggedAccount, type FlaggedAccount } from "../api"
-import { ShieldAlert, CheckCircle, Snowflake, Ban, AlertTriangle, RotateCcw } from "lucide-react"
+import { Link } from "react-router-dom"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import clsx from "clsx"
+import { actOnFlaggedAccount, listFlaggedAccounts, type FlaggedAccount } from "../api"
+import { when } from "../ui/format"
+import { useToast } from "../ui/Toast"
+
+type Action = Parameters<typeof actOnFlaggedAccount>[1]
+
+const FILTERS: { id: string; label: string; test: (row: FlaggedAccount) => boolean }[] = [
+  { id: "pending", label: "To decide", test: (row) => row.status === "pending" },
+  { id: "frozen", label: "Credits frozen", test: (row) => row.status === "frozen" || row.credits_frozen },
+  { id: "suspended", label: "Suspended", test: (row) => row.status === "suspended" || row.user_status === "suspended" },
+  { id: "approved", label: "Approved", test: (row) => row.status === "approved" },
+  { id: "all", label: "All", test: () => true },
+]
+
+const RISK: Record<string, { label: string; tone: string }> = {
+  high: { label: "High risk", tone: "text-bad" },
+  medium: { label: "Medium risk", tone: "text-warn" },
+  low: { label: "Low risk", tone: "text-muted" },
+}
+
+const DONE: Record<Action, string> = { approve: "approved", freeze_credits: "credits frozen", suspend: "suspended", unsuspend: "open again" }
 
 export function SuspiciousPage() {
+  const [filter, setFilter] = useState("pending")
+  const query = useQuery({ queryKey: ["flagged-accounts"], queryFn: listFlaggedAccounts, refetchInterval: 10_000 })
+  const all = query.data?.flagged_accounts ?? []
+  const rows = all.filter(FILTERS.find((f) => f.id === filter)!.test)
+  return (
+    <div className="space-y-6">
+      <header>
+        <h1>Accounts to review</h1>
+        <p className="mt-1 text-muted max-w-[68ch]">Accounts that may be taking the free trial more than once.</p>
+      </header>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Show">
+        {FILTERS.map((f) => (
+          <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)} className={clsx("min-h-9 px-3 rounded-lg font-medium", filter === f.id ? "bg-text text-bg" : "text-muted hover:bg-soft")}>{f.label} {all.filter(f.test).length}</button>
+        ))}
+      </div>
+      {query.isError && <p role="alert" className="card p-4 text-bad">The accounts could not be loaded.</p>}
+      {query.isLoading && <p className="text-muted">Loading</p>}
+      {query.isSuccess && rows.length === 0 && <p className="card px-5 py-4 text-muted">No account here.</p>}
+      {rows.length > 0 && <ul className="space-y-4">{rows.map((row) => <Account key={row.id} row={row} />)}</ul>}
+    </div>
+  )
+}
+
+function Account({ row }: { row: FlaggedAccount }) {
   const qc = useQueryClient()
-  const [filter, setFilter] = useState<string>("all")
-  const [actionError, setActionError] = useState<string | null>(null)
-
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["flagged-accounts"],
-    queryFn: listFlaggedAccounts,
-    refetchInterval: 10000,
-  })
-
-  const actMutation = useMutation({
-    mutationFn: ({ userId, action }: { userId: string; action: "approve" | "freeze_credits" | "suspend" | "unsuspend" }) =>
-      actOnFlaggedAccount(userId, action),
-    onSuccess: () => {
-      setActionError(null)
+  const toast = useToast()
+  const act = useMutation({
+    mutationFn: (action: Action) => actOnFlaggedAccount(row.user_id, action),
+    onSuccess: (_, action) => {
+      toast("success", `${row.email}: ${DONE[action]}`)
       qc.invalidateQueries({ queryKey: ["flagged-accounts"] })
     },
-    onError: (err: any) => {
-      setActionError(err?.message ?? "Action failed")
-    },
+    onError: (err: Error) => toast("error", err.message),
   })
-
-  const accounts = data?.flagged_accounts ?? []
-  const filtered = accounts.filter((a) => {
-    if (filter === "all") return true
-    if (filter === "pending") return a.status === "pending"
-    if (filter === "frozen") return a.status === "frozen" || a.credits_frozen
-    if (filter === "suspended") return a.status === "suspended" || a.user_status === "suspended"
-    if (filter === "approved") return a.status === "approved"
-    return true
-  })
-
+  const signals = Object.entries(row.signals ?? {})
+  const risk = RISK[row.risk_level] ?? RISK.low!
+  const closed = row.user_status === "suspended"
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="size-6 text-bad" />
-            <h1 className="text-2xl font-semibold tracking-tight">Suspicious accounts</h1>
-          </div>
-          <p className="text-muted text-sm mt-0.5">
-            Accounts flagged by multi-layered risk scoring (device collisions, proxy hopping, disposable domains, CGNAT velocity).
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {["all", "pending", "frozen", "suspended", "approved"].map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={clsx(
-                "px-3 py-1.5 text-xs font-medium rounded-md capitalize transition",
-                filter === f
-                  ? "bg-accent text-bg"
-                  : "bg-panel border border-line text-muted hover:text-fg"
-              )}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {actionError && (
-        <div className="card p-3 border border-bad/30 text-bad text-sm flex items-center gap-2">
-          <AlertTriangle className="size-4 shrink-0" />
-          <span>{actionError}</span>
-        </div>
-      )}
-
-      <div className="card overflow-hidden">
-        {isLoading ? (
-          <div className="p-8 text-center text-muted text-sm">Loading flagged accounts...</div>
-        ) : error ? (
-          <div className="p-8 text-center text-bad text-sm">Failed to load flagged accounts.</div>
-        ) : filtered.length === 0 ? (
-          <div className="p-8 text-center text-muted text-sm">No accounts found matching filter.</div>
-        ) : (
-          <table className="table-clean">
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th>Risk Level</th>
-                <th>Score</th>
-                <th>Matched Signals</th>
-                <th>Credits Status</th>
-                <th>Review Status</th>
-                <th className="text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((item) => {
-                const signalsEntries = Object.entries(item.signals || {})
-                const isPending = item.status === "pending"
-
-                return (
-                  <tr key={item.id} className={clsx(isPending && "bg-bad/5")}>
-                    <td>
-                      <div className="font-medium text-sm">{item.email}</div>
-                      {item.canonical_email && item.canonical_email !== item.email && (
-                        <div className="text-[11px] text-muted font-mono">
-                          canon: {item.canonical_email}
-                        </div>
-                      )}
-                      <div className="text-[10px] text-muted mt-0.5">
-                        {new Date(item.created_at).toLocaleString()}
-                      </div>
-                    </td>
-                    <td>
-                      <span
-                        className={clsx(
-                          "px-2 py-0.5 rounded text-xs font-semibold uppercase",
-                          item.risk_level === "high"
-                            ? "bg-bad/20 text-bad border border-bad/40"
-                            : item.risk_level === "medium"
-                            ? "bg-warn/20 text-warn border border-warn/40"
-                            : "bg-ok/20 text-ok border border-ok/40"
-                        )}
-                      >
-                        {item.risk_level}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="font-mono text-sm font-semibold">{item.risk_score}</span>
-                    </td>
-                    <td className="max-w-xs">
-                      <div className="text-xs text-fg mb-1">{item.flag_reason}</div>
-                      <div className="flex flex-wrap gap-1">
-                        {signalsEntries.map(([k, v]) => (
-                          <span
-                            key={k}
-                            className="inline-block bg-line/40 text-muted px-1.5 py-0.5 rounded text-[10px] font-mono"
-                          >
-                            {k}: {String(v)}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td>
-                      {item.credits_frozen ? (
-                        <span className="inline-flex items-center gap-1 text-bad text-xs font-medium">
-                          <Snowflake className="size-3" />
-                          Frozen
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-ok text-xs">
-                          Active
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={clsx(
-                          "text-xs font-medium capitalize",
-                          item.status === "approved"
-                            ? "text-ok"
-                            : item.status === "suspended"
-                            ? "text-bad"
-                            : item.status === "frozen"
-                            ? "text-warn"
-                            : "text-muted font-semibold"
-                        )}
-                      >
-                        {item.status}
-                      </span>
-                    </td>
-                    <td className="text-right">
-                      <div className="inline-flex items-center gap-1">
-                        {item.user_status === "suspended" && (
-                          <button
-                            title="Unsuspend account and restore access"
-                            disabled={actMutation.isPending}
-                            onClick={() => actMutation.mutate({ userId: item.user_id, action: "unsuspend" })}
-                            className="px-2 py-1 text-xs rounded border border-ok/40 text-ok hover:bg-ok/10 transition disabled:opacity-50 flex items-center gap-1"
-                          >
-                            <RotateCcw className="size-3.5" />
-                            Unsuspend
-                          </button>
-                        )}
-                        <button
-                          title="Approve account and unfreeze credits"
-                          disabled={actMutation.isPending || item.user_status === "suspended"}
-                          onClick={() => actMutation.mutate({ userId: item.user_id, action: "approve" })}
-                          className="px-2 py-1 text-xs rounded border border-ok/40 text-ok hover:bg-ok/10 transition disabled:opacity-50 flex items-center gap-1"
-                        >
-                          <CheckCircle className="size-3.5" />
-                          Approve
-                        </button>
-                        <button
-                          title="Freeze welcome credits"
-                          disabled={actMutation.isPending || item.credits_frozen}
-                          onClick={() => actMutation.mutate({ userId: item.user_id, action: "freeze_credits" })}
-                          className="px-2 py-1 text-xs rounded border border-warn/40 text-warn hover:bg-warn/10 transition disabled:opacity-50 flex items-center gap-1"
-                        >
-                          <Snowflake className="size-3.5" />
-                          Freeze
-                        </button>
-                        <button
-                          title="Suspend account completely"
-                          disabled={actMutation.isPending || item.user_status === "suspended"}
-                          onClick={() => actMutation.mutate({ userId: item.user_id, action: "suspend" })}
-                          className="px-2 py-1 text-xs rounded border border-bad/40 text-bad hover:bg-bad/10 transition disabled:opacity-50 flex items-center gap-1"
-                        >
-                          <Ban className="size-3.5" />
-                          Suspend
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+    <li className="card p-5 flex flex-wrap items-center gap-x-10 gap-y-4">
+      <div className="flex-1 basis-72 min-w-0">
+        <Link to={`/users/${row.user_id}`} className="font-semibold hover:underline break-all">{row.email}</Link>
+        <div>{row.flag_reason}</div>
+        <div className="text-muted text-[15px]"><span className={clsx("font-medium", risk.tone)}>{risk.label}, {row.risk_score}</span>, {when(row.created_at)}{closed && ", suspended"}{!closed && row.credits_frozen && ", credits frozen"}</div>
+        {signals.length > 0 && (
+          <details className="mt-1 text-[15px]">
+            <summary className="cursor-pointer text-muted hover:text-text w-fit">Details</summary>
+            <dl className="mt-1">
+              {row.canonical_email && row.canonical_email !== row.email && <div>Same mailbox as {row.canonical_email}</div>}
+              {signals.map(([key, value]) => <div key={key}><dt className="inline text-muted">{key.replaceAll("_", " ")}: </dt><dd className="inline break-all">{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>)}
+            </dl>
+          </details>
         )}
       </div>
-    </div>
+      <div className="flex flex-wrap gap-2">
+        {closed && <button type="button" className="btn" disabled={act.isPending} onClick={() => act.mutate("unsuspend")}>Open again</button>}
+        {!closed && (
+          <>
+            <button type="button" className="btn-danger" disabled={act.isPending} onClick={() => act.mutate("suspend")}>Suspend</button>
+            {!row.credits_frozen && <button type="button" className="btn" disabled={act.isPending} onClick={() => act.mutate("freeze_credits")}>Freeze credits</button>}
+            {(row.status !== "approved" || row.credits_frozen) && <button type="button" className="btn" disabled={act.isPending} onClick={() => act.mutate("approve")}>Approve</button>}
+          </>
+        )}
+      </div>
+    </li>
   )
 }

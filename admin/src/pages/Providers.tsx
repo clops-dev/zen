@@ -21,11 +21,11 @@ export function ProvidersPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Providers</h1>
-          <p className="text-muted text-sm mt-0.5">
-            Connect any OpenAI-compatible, Anthropic-compatible, or custom upstream. Secret keys are stored server-side and never re-exposed after save.
+          <h1>Providers</h1>
+          <p className="text-muted mt-1 max-w-[68ch]">
+            The companies that run the AI models. A saved key is never shown again.
           </p>
         </div>
         <button className="btn-primary" onClick={() => { setEditing(null); setOpen(true) }}>
@@ -34,7 +34,7 @@ export function ProvidersPage() {
         </button>
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="table-clean">
           <thead>
             <tr>
@@ -56,13 +56,13 @@ export function ProvidersPage() {
                 <td>
                   <span className="chip chip-muted">{p.provider_type}</span>
                 </td>
-                <td className="font-mono text-xs">{p.base_url}</td>
+                <td className="font-mono text-sm">{p.base_url}</td>
                 <td>
-                  <code className="text-xs">
+                  <code className="text-sm">
                     {p.has_key ? (
-                      <span className="text-muted">{p.key_preview}</span>
+                      <span className="text-muted whitespace-nowrap">{p.key_preview}</span>
                     ) : (
-                      <span className="text-bad">no key</span>
+                      <span className="text-bad whitespace-nowrap">no key</span>
                     )}
                   </code>
                 </td>
@@ -333,7 +333,7 @@ function Field({ label, children, hint, className }: { label: string; children: 
     <label className={`flex flex-col gap-1 ${className ?? ""}`}>
       <span className="label">{label}</span>
       {children}
-      {hint && <span className="text-xs text-muted">{hint}</span>}
+      {hint && <span className="text-sm text-muted">{hint}</span>}
     </label>
   )
 }

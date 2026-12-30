@@ -2,7 +2,6 @@ import { Suspense, Component, type ReactNode } from "react"
 import { Routes, Route, Navigate, useLocation, Outlet } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
 import { Sidebar } from "./ui/Sidebar"
-import { Topbar } from "./ui/Topbar"
 import { Login } from "./pages/Login"
 import { Dashboard } from "./pages/Dashboard"
 import { ProvidersPage } from "./pages/Providers"
@@ -14,13 +13,12 @@ import { ApiKeysPage } from "./pages/ApiKeys"
 import { RequestsPage } from "./pages/Requests"
 import { UsersPage } from "./pages/Users"
 import { PaymentsPage } from "./pages/Payments"
-import { UserCreditsPage } from "./pages/UserCreditsPage"
+import { CustomerPage } from "./pages/Customer"
 import { WalletPage } from "./pages/Wallet"
 import { AuditPage } from "./pages/Audit"
 import { SuspiciousPage } from "./pages/Suspicious"
 import { SettingsPage } from "./pages/Settings"
 import { me } from "./api"
-import { ThemeProvider } from "./ui/Theme"
 
 /** Per-route error boundary. Without this, a render-time exception in a
  * page silently blanks the whole <Outlet /> and the user sees a black
@@ -42,7 +40,7 @@ class RouteBoundary extends Component<
       return (
         <div className="card p-6 border border-bad/30">
           <h2 className="text-lg font-semibold text-bad mb-2">
-            This page failed to render.
+            This page could not be shown.
           </h2>
           <p className="text-sm text-muted mb-3">
             {this.state.error.message}
@@ -70,34 +68,19 @@ function useSession() {
   })
 }
 
-/** Single layout route for the entire authenticated app. The Sidebar +
- * Topbar stay mounted across navigation — only the page content (the
- * <Outlet />) swaps. This is the source of the previous "black screen"
- * bug: every nav unmounted the whole shell, briefly flashing empty. */
+/** One layout for every page: the menu stays, only the content changes. */
 function Shell() {
   const session = useSession()
-  const user = session.data?.user ?? null
-
   return (
-    <div className="h-full grid grid-cols-[260px_1fr]">
-      <Sidebar />
-      <div className="flex flex-col min-h-0">
-        <Topbar user={user ? { user } : null} />
-        <main className="flex-1 min-h-0 overflow-y-auto scroll-y">
-          <div className="max-w-[1280px] mx-auto p-6">
-            {/*
-              Suspense fallback keeps the previously-rendered page mounted
-              during the new page's data fetch. This eliminates the empty
-              flash when navigating between pages that each fire their
-              own useQuery. The fallback is intentionally minimal so it
-              reads as "loading next view" rather than a full black screen.
-            */}
-            <Suspense fallback={<PageSkeleton />}>
-              <Outlet />
-            </Suspense>
-          </div>
-        </main>
-      </div>
+    <div className="lg:flex min-h-screen">
+      <Sidebar email={session.data?.user.email} />
+      <main className="flex-1 min-w-0">
+        <div className="max-w-[1120px] mx-auto px-4 sm:px-8 pt-8 lg:pt-12 pb-24">
+          <Suspense fallback={<PageSkeleton />}>
+            <Outlet />
+          </Suspense>
+        </div>
+      </main>
     </div>
   )
 }
@@ -107,10 +90,7 @@ function Shell() {
  * keeps the prior page visible while the next one's data loads. */
 function PageSkeleton() {
   return (
-    <div className="flex items-center justify-center py-16 text-muted text-sm">
-      <span className="size-3 mr-2 rounded-full bg-accent animate-pulse" />
-      Loading…
-    </div>
+    <p className="py-16 text-center text-muted" role="status">Loading</p>
   )
 }
 
@@ -128,7 +108,6 @@ function RequireAdmin() {
 
 export function App() {
   return (
-    <ThemeProvider>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route element={<RequireAdmin />}>
@@ -145,7 +124,7 @@ export function App() {
             <Route path="/requests" element={<RouteBoundary><RequestsPage /></RouteBoundary>} />
             <Route path="/users" element={<RouteBoundary><UsersPage /></RouteBoundary>} />
             <Route path="/payments" element={<RouteBoundary><PaymentsPage /></RouteBoundary>} />
-            <Route path="/users/:id/credits" element={<RouteBoundary><PaymentsPage /></RouteBoundary>} />
+            <Route path="/users/:id" element={<RouteBoundary><CustomerPage /></RouteBoundary>} />
             <Route path="/wallet" element={<RouteBoundary><WalletPage /></RouteBoundary>} />
             <Route path="/audit" element={<RouteBoundary><AuditPage /></RouteBoundary>} />
             <Route path="/suspicious" element={<RouteBoundary><SuspiciousPage /></RouteBoundary>} />
@@ -154,6 +133,5 @@ export function App() {
           </Route>
         </Route>
       </Routes>
-    </ThemeProvider>
   )
 }

@@ -2,92 +2,100 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  :root,
-  :root.light,
-  .light {
-    --bg: 250 250 250;
-    --panel: 255 255 255;
-    --line: 229 229 229;
-    --line-strong: 212 212 212;
-    --text: 10 10 10;
-    --muted: 115 115 115;
-    --accent: 220 38 38;
-    --good: 64 64 64;
-    --bad: 220 38 38;
-  }
-  :root.dark,
-  .dark {
-    --bg: 0 0 0;
-    --panel: 12 12 12;
-    --line: 38 38 38;
-    --line-strong: 64 64 64;
-    --text: 245 245 245;
-    --muted: 140 140 140;
-    --accent: 239 68 68;
-    --good: 200 200 200;
-    --bad: 239 68 68;
-  }
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("/nezcode/brand/instrument-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
 
-  html,
-  body,
-  #root {
-    height: 100%;
+/* The same colours as the customer site (zencode/src/index.css). */
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg: 255 255 255;
+    --panel: 255 255 255;
+    --soft: 245 244 243;
+    --line: 229 227 225;
+    --line-strong: 201 198 195;
+    --text: 11 11 13;
+    --muted: 96 93 99;
+    --accent: 200 18 26;
+    --bad: 200 18 26;
+    --good: 21 128 61;
+    --warn: 161 78 9;
+  }
+  :root.dark {
+    color-scheme: dark;
+    --bg: 11 11 13;
+    --panel: 20 20 23;
+    --soft: 26 26 30;
+    --line: 42 42 48;
+    --line-strong: 69 69 77;
+    --text: 245 245 246;
+    --muted: 163 163 171;
+    --accent: 255 96 102;
+    --bad: 255 96 102;
+    --good: 74 222 128;
+    --warn: 251 191 36;
   }
   body {
-    font-feature-settings: "cv11", "ss01", "ss03";
-    -webkit-font-smoothing: antialiased;
+    @apply bg-bg text-text font-sans antialiased;
+  }
+  h1, h2, h3 {
+    @apply font-semibold;
+    letter-spacing: -0.015em;
+  }
+  h1 {
+    @apply text-3xl leading-tight;
+  }
+  :focus-visible {
+    outline: 2px solid #e5181f;
+    outline-offset: 2px;
   }
 }
 
 @layer components {
   .card {
-    @apply bg-panel border border-line rounded-lg shadow-card;
-  }
-  .card-pad {
-    @apply p-5;
+    @apply relative bg-panel border border-line rounded-xl;
   }
   .input {
-    @apply bg-bg border border-line rounded-md text-text placeholder:text-muted
-           px-3 py-2 text-sm focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition;
+    @apply min-h-10 bg-bg border border-line-strong rounded-lg text-text placeholder:text-muted px-3 py-2
+           focus:outline focus:outline-2 focus:-outline-offset-1 focus:outline-fill;
   }
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium
-           border border-line bg-panel text-text px-3 py-2 hover:border-text hover:text-text
-           disabled:opacity-50 disabled:pointer-events-none transition;
+  .btn-base {
+    @apply inline-flex items-center justify-center gap-2 min-h-10 rounded-lg font-semibold px-4 py-2 transition-colors
+           disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn, .btn-secondary {
+    @apply btn-base border border-line-strong hover:bg-soft;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-md text-sm font-semibold
-           bg-accent text-white border border-accent px-3 py-2 hover:bg-accent/90 hover:border-accent
-           disabled:opacity-50 disabled:pointer-events-none transition;
+    @apply btn-base bg-fill text-white hover:bg-[#c41218];
   }
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium
-           border border-line bg-panel text-text px-3 py-2 hover:border-bad hover:text-bad
-           disabled:opacity-50 disabled:pointer-events-none transition;
+    @apply btn-base border border-line-strong text-bad hover:bg-soft;
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-md text-sm
-           text-muted hover:text-text hover:bg-line/30 px-2 py-1.5 transition;
+    @apply inline-flex items-center justify-center gap-2 min-h-9 min-w-9 rounded-lg text-muted hover:text-text hover:bg-soft px-2 transition-colors
+           disabled:opacity-50 disabled:pointer-events-none;
   }
+  .btn-ghost.text-bad { color: rgb(var(--bad)); }
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium border border-line bg-panel;
+    @apply inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap;
   }
-  .chip-good { @apply text-text border-line-strong bg-line/40; }
-  .chip-bad { @apply text-bad border-bad/40 bg-bad/10; }
+  .chip-good { @apply text-good; }
+  .chip-bad { @apply text-bad; }
   .chip-muted { @apply text-muted; }
-  .chip-accent { @apply text-accent border-accent/40 bg-accent/10; }
+  .chip-accent { @apply text-text; }
   .label {
-    @apply text-[11px] uppercase tracking-[0.14em] text-muted font-semibold;
-  }
-  .row-hov {
-    @apply hover:bg-line/30 transition-colors;
+    @apply text-sm font-medium;
   }
   .table-clean {
-    @apply w-full text-sm border-separate border-spacing-0;
+    @apply w-full text-[15px];
   }
   .table-clean th {
-    @apply text-left text-[11px] uppercase tracking-[0.14em] text-muted font-semibold px-4 py-2.5 border-b border-line-strong;
+    @apply text-left text-sm font-medium text-muted px-4 py-2.5 border-b border-line whitespace-nowrap;
   }
   .table-clean td {
     @apply px-4 py-3 border-b border-line align-middle;
@@ -95,25 +103,4 @@
   .table-clean tr:last-child td {
     @apply border-b-0;
   }
-  .scroll-y {
-    @apply overflow-y-auto;
-  }
-  .scroll-y::-webkit-scrollbar {
-    width: 8px;
-  }
-  .scroll-y::-webkit-scrollbar-thumb {
-    background: rgb(var(--line-strong));
-    border-radius: 8px;
-  }
-}
-
-/* Recharts — keep it monochrome; only red is the chromatic accent */
-.dark .recharts-cartesian-axis-tick text {
-  fill: rgb(var(--muted));
-}
-.dark .recharts-cartesian-grid line {
-  stroke: rgb(var(--line));
-}
-.dark .recharts-tooltip-cursor {
-  stroke: rgb(var(--accent) / 0.35);
 }

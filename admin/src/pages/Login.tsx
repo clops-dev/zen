@@ -1,14 +1,16 @@
 import { useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowRight, Loader2 } from "lucide-react"
-import { login, me, verifyMfa } from "../api"
+import { Loader2 } from "lucide-react"
+import { enableMfa, login, me, setupMfa, verifyMfa } from "../api"
+import { Logo } from "../ui/Logo"
 
 export function Login() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [mfaTicket, setMfaTicket] = useState<string | null>(null)
   const [mfaCode, setMfaCode] = useState("")
+  const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string; recovery_codes: string[] } | null>(null)
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -22,7 +24,9 @@ export function Login() {
     setLoading(true)
     setErr(null)
     try {
-      if (mfaTicket) {
+      if (mfaTicket && setup) {
+        await enableMfa(mfaTicket, mfaCode.trim())
+      } else if (mfaTicket) {
         await verifyMfa(mfaTicket, mfaCode, useRecoveryCode)
       } else {
         const result = await login(email, password)
@@ -31,7 +35,8 @@ export function Login() {
           return
         }
         if (result?.mfa_setup_required) {
-          setErr("MFA setup is required. Use the user portal to enroll MFA, then return here.")
+          setSetup(await setupMfa(result.mfa_ticket))
+          setMfaTicket(result.mfa_ticket)
           return
         }
       }
@@ -51,19 +56,15 @@ export function Login() {
   }
 
   return (
-    <div className="min-h-screen grid place-items-center bg-bg">
-      <div className="card p-8 w-full max-w-sm">
-        <div className="flex items-center gap-2 mb-6">
-          <div className="size-8 rounded-md bg-accent text-bg grid place-items-center font-bold">z</div>
-          <div>
-            <div className="font-semibold tracking-tight">zen-gateway</div>
-            <div className="text-xs text-muted uppercase tracking-wider">Admin Console</div>
-          </div>
-        </div>
+    <main className="min-h-screen grid place-items-center px-4">
+      <div className="w-full max-w-sm">
+        <div className="mb-9"><Logo /></div>
+        <h1 className="mb-6">Back office</h1>
         <form onSubmit={submit} className="flex flex-col gap-3">
           {!mfaTicket && <>
-          <label className="label">Email</label>
+          <label className="label" htmlFor="email">Email</label>
           <input
+            id="email"
             className="input"
             type="email"
             required
@@ -71,8 +72,9 @@ export function Login() {
             onChange={(e) => setEmail(e.target.value)}
             autoFocus
           />
-          <label className="label mt-1">Password</label>
+          <label className="label mt-1" htmlFor="password">Password</label>
           <input
+            id="password"
             className="input"
             type="password"
             required
@@ -80,33 +82,41 @@ export function Login() {
             onChange={(e) => setPassword(e.target.value)}
           />
           </>}
+          {setup && (
+            <div className="space-y-4 mb-3">
+              <p>An admin needs a second factor. Add this key to an authenticator app on your phone, or <a className="underline underline-offset-4" href={setup.otpauth_uri}>open the app on this device</a>.</p>
+              <code className="block rounded-lg bg-soft p-3 break-all select-all">{setup.secret}</code>
+              <p>Keep these recovery codes in a safe place. Each one works once, if you lose your phone. They are not shown again.</p>
+              <code className="block rounded-lg bg-soft p-3 whitespace-pre select-all">{setup.recovery_codes.join("\n")}</code>
+            </div>
+          )}
           {mfaTicket && <>
-            <label className="label">{useRecoveryCode ? "Recovery code" : "Authenticator code"}</label>
+            <label className="label" htmlFor="code">{useRecoveryCode ? "Recovery code" : "Authenticator code"}</label>
             <input
+              id="code"
+              autoComplete="one-time-code"
               className="input"
               type="text"
-              inputMode="numeric"
+              inputMode={useRecoveryCode ? "text" : "numeric"}
               required
               value={mfaCode}
               onChange={(e) => setMfaCode(e.target.value)}
               autoFocus
             />
-            <button type="button" className="text-xs text-accent text-left" onClick={() => setUseRecoveryCode(!useRecoveryCode)}>
+            {!setup && <button type="button" className="text-sm text-left underline underline-offset-4 w-fit" onClick={() => setUseRecoveryCode(!useRecoveryCode)}>
               {useRecoveryCode ? "Use authenticator code" : "Use recovery code"}
-            </button>
+            </button>}
           </>}
           {err && (
-            <div className="text-bad text-sm border border-bad/30 bg-bad/10 rounded-md p-2">{err}</div>
+            <p role="alert" className="text-bad">{err}</p>
           )}
           <button className="btn-primary mt-2" type="submit" disabled={loading}>
-            {loading ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
-            {mfaTicket ? "Verify MFA" : "Sign in"}
+            {loading && <Loader2 className="size-4 animate-spin" />}
+            {mfaTicket ? "Verify" : "Sign in"}
           </button>
         </form>
-        <p className="text-xs text-muted mt-4">
-          Public users use the legacy <a className="text-accent" href="/dashboard">/dashboard</a>.
-        </p>
+        <p className="text-muted mt-6">Looking for your customer account? <a className="underline underline-offset-4" href="/login">Log in here</a></p>
       </div>
-    </div>
+    </main>
   )
 }

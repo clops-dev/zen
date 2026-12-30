@@ -18,9 +18,9 @@ export function RequestsPage() {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Requests</h1>
-        <p className="text-muted text-sm mt-0.5">
-          Live stream of upstream attempts. Click a row for full metadata.
+        <h1>Requests</h1>
+        <p className="text-muted mt-1 max-w-[68ch]">
+          The last 200 requests sent to the AI providers.
         </p>
       </div>
 
@@ -45,7 +45,7 @@ export function RequestsPage() {
         </div>
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="table-clean">
           <thead>
             <tr>
@@ -61,17 +61,17 @@ export function RequestsPage() {
           <tbody>
             {(q.data?.requests ?? []).map((r) => (
               <tr key={r.id}>
-                <td className="text-xs">{new Date(r.created_at).toLocaleString()}</td>
-                <td className="text-xs">{r.user_email ?? "—"}</td>
-                <td><code className="text-xs">{r.model_label}</code></td>
+                <td className="text-sm">{new Date(r.created_at).toLocaleString()}</td>
+                <td className="text-sm">{r.user_email ?? "—"}</td>
+                <td><code className="text-sm">{r.model_label}</code></td>
                 <td>
                   <span className={clsx("chip", r.status === "success" ? "chip-good" : r.status === "failure" ? "chip-bad" : "chip-muted")}>
                     {r.status}
                   </span>
                 </td>
-                <td className="text-xs">{r.latency_ms ? `${r.latency_ms}ms` : "—"}</td>
-                <td className="text-xs">{Number(r.input_tokens + r.output_tokens).toLocaleString()}</td>
-                <td className="text-xs">${Number(r.cost_usd).toFixed(6)}</td>
+                <td className="text-sm">{r.latency_ms ? `${r.latency_ms}ms` : "—"}</td>
+                <td className="text-sm">{Number(r.input_tokens + r.output_tokens).toLocaleString()}</td>
+                <td className="text-sm">${Number(r.cost_usd).toFixed(4)}</td>
               </tr>
             ))}
             {(q.data?.requests ?? []).length === 0 && !q.isLoading && (

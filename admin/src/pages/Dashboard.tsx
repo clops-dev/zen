@@ -1,264 +1,128 @@
 import { useQuery } from "@tanstack/react-query"
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-  Line,
-  LineChart,
-} from "recharts"
-import { Activity, AlertTriangle, CheckCircle2, Cpu, KeyRound, Server, Timer, Users, Wallet } from "lucide-react"
+import { Link } from "react-router-dom"
+import { dashboardOverview, getAdminBilling, providerHealth } from "../api"
+import { dt, usd } from "../ui/format"
+import { usePending } from "../ui/Sidebar"
+
+const count = (value: unknown) => Number(value ?? 0).toLocaleString("en-US")
+
 export function Dashboard() {
-  const q = useQuery({ queryKey: ["dashboard"], queryFn: dashboardOverview, refetchInterval: 30_000 })
-  const h = useQuery({ queryKey: ["health"], queryFn: providerHealth, refetchInterval: 60_000 })
-  const bQ = useQuery({ queryKey: ["admin-billing"], queryFn: getAdminBilling, refetchInterval: 30_000 })
+  const overview = useQuery({ queryKey: ["dashboard"], queryFn: dashboardOverview, refetchInterval: 30_000 })
+  const health = useQuery({ queryKey: ["health"], queryFn: providerHealth, refetchInterval: 60_000 })
+  const billing = useQuery({ queryKey: ["admin-billing"], queryFn: getAdminBilling, refetchInterval: 30_000 })
+  const pending = usePending()
 
-  const t: any = q.data?.totals ?? {}
-  const c: any = q.data?.counts ?? {}
-  const b: any = bQ.data ?? {}
+  const totals = overview.data?.totals
+  const counts = overview.data?.counts
+  const down = health.data?.providers.filter((p) => p.enabled && !p.healthy) ?? []
+  const failed = overview.isError || health.isError || billing.isError || pending.failed
+
+  const todo = [
+    pending.payments > 0 && { to: "/payments", text: `${pending.payments} payment${pending.payments > 1 ? "s" : ""} to confirm`, action: "Open payments" },
+    pending.reviews > 0 && { to: "/suspicious", text: `${pending.reviews} account${pending.reviews > 1 ? "s" : ""} to review`, action: "Review" },
+    ...down.map((p) => ({ to: "/providers", text: `${p.name} does not answer`, action: "Open providers" })),
+    counts && Number(counts.active_models) === 0 && { to: "/models", text: "No model is on: customers get no answer", action: "Open models" },
+  ].filter((row) => !!row)
 
   return (
-    <div className="flex flex-col gap-6">
-      <Header />
+    <div className="space-y-10">
+      <h1>Home</h1>
+      {failed && <p role="alert" className="card p-4 text-bad">Some numbers could not be loaded. They will be tried again shortly.</p>}
 
-      <section className="card p-4 border-accent/20 bg-accent/5">
-        <div className="text-xs uppercase tracking-[0.14em] font-semibold text-muted mb-3 flex items-center gap-2">
-          <Wallet className="size-4 text-accent" />
-          <span>TOTAL REVENUE OVERVIEW (CREDITS-ONLY SYSTEM)</span>
+      <section>
+        <h2 className="text-xl mb-3">Needs you</h2>
+        {todo.length > 0 && (
+          <ul className="card divide-y divide-line">
+            {todo.map((row) => (
+              <li key={row.text} className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-lg font-medium">{row.text}</span>
+                <Link to={row.to} className="btn-primary">{row.action}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        {todo.length === 0 && !failed && <p className="card px-5 py-4 text-muted">{pending.ready && health.isSuccess && overview.isSuccess ? "Nothing. Everything works." : "Loading"}</p>}
+      </section>
+
+      <section>
+        <h2 className="text-xl mb-3">Business</h2>
+        <dl className="card overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px !bg-line">
+          <Figure label="Paid by customers" value={billing.data && dt(billing.data.paid_dt)} />
+          <Figure label="Paid to AI providers" value={billing.data && usd(billing.data.total_ai_usage_cost_usd)} />
+          <Figure label="Accounts" value={counts && count(counts.users)} />
+          <Figure label="Requests today" value={totals && count(totals.requests_today)} />
+        </dl>
+      </section>
+
+      <section>
+        <h2 className="text-xl mb-3">Last 24 hours</h2>
+        <div className="card p-5">
+          {overview.data ? <Hours rows={overview.data.requestsTimeline} /> : <p className="text-muted">{overview.isError ? "Not available" : "Loading"}</p>}
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <Stat label="Credit Sales (DT)" value={`${b.total_credit_sales_dt ?? 0} DT`} />
-          <Stat label="Credits Sold ($)" value={`$${(b.total_credits_sold_usd ?? 0).toFixed(2)}`} />
-          <Stat label="AI Usage Cost" value={`$${(b.total_ai_usage_cost_usd ?? 0).toFixed(6)}`} />
-          <Stat label="Gross Margin" value={`$${(b.gross_margin_usd ?? 0).toFixed(6)}`} accent="good" />
-          <Stat label="Total Users" value={b.total_users ?? c.users ?? 0} />
+      </section>
+
+      <section className="grid lg:grid-cols-2 gap-6">
+        <div>
+          <h2 className="text-xl mb-3">Providers</h2>
+          <ul className="card divide-y divide-line">
+            {health.data?.providers.filter((p) => p.enabled).map((p) => (
+              <li key={p.id} className="px-5 py-3 flex justify-between gap-4">
+                <span className="font-medium">{p.name}</span>
+                <span className={p.healthy ? "text-good" : "text-bad"}>{p.healthy ? "Works" : "Does not answer"}</span>
+              </li>
+            ))}
+            {health.data?.providers.every((p) => !p.enabled) && <li className="px-5 py-3 text-muted">No provider is on.</li>}
+          </ul>
+        </div>
+        <div>
+          <h2 className="text-xl mb-3">Most used models, 7 days</h2>
+          <ul className="card divide-y divide-line">
+            {overview.data?.modelUsage.slice(0, 5).map((row: any) => (
+              <li key={row.model_label} className="px-5 py-3 flex justify-between gap-4">
+                <span className="font-medium break-all">{row.model_label}</span>
+                <span className="text-muted whitespace-nowrap">{count(row.requests)}, {usd(Number(row.cost))}</span>
+              </li>
+            ))}
+            {overview.data?.modelUsage.length === 0 && <li className="px-5 py-3 text-muted">No request yet.</li>}
+          </ul>
         </div>
       </section>
-
-      <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-        <Metric icon={<Activity className="size-4" />} label="Total requests" value={fmt(t.total_requests)} />
-        <Metric icon={<Timer className="size-4" />} label="Today" value={fmt(t.requests_today)} />
-        <Metric icon={<CheckCircle2 className="size-4" />} label="Success rate" value={successRate(t)} accent="good" />
-        <Metric icon={<AlertTriangle className="size-4" />} label="Failed" value={fmt(t.failed)} accent={t.failed > 0 ? "bad" : undefined} />
-        <Metric icon={<Timer className="size-4" />} label="Avg latency" value={t.avg_latency_ms ? `${t.avg_latency_ms} ms` : "—"} />
-        <Metric icon={<Server className="size-4" />} label="Active providers" value={fmt(c.active_providers)} />
-        <Metric icon={<Cpu className="size-4" />} label="Active models" value={fmt(c.active_models)} />
-        <Metric icon={<KeyRound className="size-4" />} label="API keys" value={fmt(c.api_keys)} />
-        <Metric icon={<Users className="size-4" />} label="Users" value={fmt(c.users)} />
-        <Metric icon={<Wallet className="size-4" />} label="Total spend" value={`$${Number(t.total_cost ?? 0).toFixed(4)}`} accent="accent" />
-      </section>
-
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <ChartCard title="Request volume (last 24h)" className="lg:col-span-2">
-          <RequestsTimeline data={q.data?.requestsTimeline ?? []} />
-        </ChartCard>
-        <ChartCard title="Success / failure ratio">
-          <SuccessFailure data={q.data?.successFailure ?? []} />
-        </ChartCard>
-      </section>
-
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <ChartCard title="Top providers (7d)">
-          <ProviderUsage data={q.data?.providerUsage ?? []} />
-        </ChartCard>
-        <ChartCard title="Top models (7d)">
-          <ModelUsage data={q.data?.modelUsage ?? []} />
-        </ChartCard>
-      </section>
-
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <ChartCard title="Latency p50 / p95 (24h)">
-          <Latency data={q.data?.latencyTimeline ?? []} />
-        </ChartCard>
-        <ChartCard title="Provider health">
-          <ProviderHealth rows={h.data?.providers ?? []} />
-        </ChartCard>
-      </section>
     </div>
   )
 }
 
-function Header() {
+function Figure({ label, value }: { label: string; value?: string }) {
   return (
-    <div className="flex items-center justify-between">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Operations overview</h1>
-        <p className="text-muted text-sm mt-0.5">
-          Real-time traffic across all configured providers, models, and routes.
-        </p>
-      </div>
+    <div className="p-5 bg-panel">
+      <dt className="text-muted">{label}</dt>
+      <dd className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight">{value ?? "–"}</dd>
     </div>
   )
 }
 
-function Metric({
-  icon,
-  label,
-  value,
-  accent,
-}: {
-  icon: React.ReactNode
-  label: string
-  value: React.ReactNode
-  accent?: "good" | "bad" | "accent"
-}) {
-  const color = accent === "good" ? "text-good" : accent === "bad" ? "text-bad" : accent === "accent" ? "text-accent" : ""
+function Hours({ rows }: { rows: { bucket: string; requests: string; failed: string }[] }) {
+  const known = new Map(rows.map((row) => [Math.floor(new Date(row.bucket).getTime() / 3_600_000), row]))
+  const now = Math.floor(Date.now() / 3_600_000)
+  const hours = Array.from({ length: 24 }, (_, i) => {
+    const row = known.get(now - 23 + i)
+    return { at: new Date((now - 23 + i) * 3_600_000), all: Number(row?.requests ?? 0), failed: Number(row?.failed ?? 0) }
+  })
+  const top = Math.max(1, ...hours.map((h) => h.all))
+  const all = hours.reduce((sum, h) => sum + h.all, 0)
+  const failed = hours.reduce((sum, h) => sum + h.failed, 0)
+  const time = (at: Date) => at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
   return (
-    <div className="card p-4">
-      <div className="flex items-center justify-between text-muted text-xs uppercase tracking-wider">
-        <span>{label}</span>
-        {icon}
-      </div>
-      <div className={`mt-2 text-2xl font-semibold tracking-tight ${color}`}>{value}</div>
-    </div>
-  )
-}
-
-function ChartCard({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
-  return (
-    <div className={`card p-4 min-h-[280px] ${className ?? ""}`}>
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold">{title}</h3>
-      </div>
-      <div className="h-[230px]">{children}</div>
-    </div>
-  )
-}
-
-function fmt(v: any) {
-  if (v === null || v === undefined) return "—"
-  return Number(v).toLocaleString()
-}
-
-function successRate(t: any) {
-  const total = Number(t.success ?? 0) + Number(t.failed ?? 0) + Number(t.rejected ?? 0)
-  if (total === 0) return "—"
-  return `${((Number(t.success ?? 0) / total) * 100).toFixed(1)}%`
-}
-
-function RequestsTimeline({ data }: { data: any[] }) {
-  const series = data.map((d) => ({ ...d, bucket: new Date(d.bucket).toLocaleTimeString([], { hour: "2-digit" }) }))
-  return (
-    <ResponsiveContainer>
-      <AreaChart data={series}>
-        <defs>
-          <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="rgb(var(--accent))" stopOpacity={0.5} />
-            <stop offset="100%" stopColor="rgb(var(--accent))" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--line))" />
-        <XAxis dataKey="bucket" stroke="rgb(var(--muted))" fontSize={11} />
-        <YAxis stroke="rgb(var(--muted))" fontSize={11} />
-        <Tooltip contentStyle={tooltipStyle} />
-        <Area type="monotone" dataKey="requests" stroke="rgb(var(--accent))" fill="url(#g1)" />
-      </AreaChart>
-    </ResponsiveContainer>
-  )
-}
-
-function SuccessFailure({ data }: { data: any[] }) {
-  const map: Record<string, string> = {
-    success: "rgb(var(--good))",
-    failure: "rgb(var(--bad))",
-    rejected: "rgb(var(--muted))",
-  }
-  return (
-    <ResponsiveContainer>
-      <PieChart>
-        <Pie data={data} dataKey="n" nameKey="status" innerRadius={50} outerRadius={85} stroke="rgb(var(--bg))">
-          {data.map((d, i) => (
-            <Cell key={i} fill={map[d.status] ?? "rgb(var(--accent))"} />
-          ))}
-        </Pie>
-        <Tooltip contentStyle={tooltipStyle} />
-        <Legend wrapperStyle={{ color: "rgb(var(--muted))" }} />
-      </PieChart>
-    </ResponsiveContainer>
-  )
-}
-
-function ProviderUsage({ data }: { data: any[] }) {
-  return (
-    <ResponsiveContainer>
-      <BarChart data={data} layout="vertical">
-        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--line))" />
-        <XAxis type="number" stroke="rgb(var(--muted))" fontSize={11} />
-        <YAxis type="category" dataKey="provider" stroke="rgb(var(--muted))" fontSize={11} width={120} />
-        <Tooltip contentStyle={tooltipStyle} />
-        <Bar dataKey="requests" fill="rgb(var(--accent))" radius={[0, 4, 4, 0]} />
-      </BarChart>
-    </ResponsiveContainer>
-  )
-}
-
-function ModelUsage({ data }: { data: any[] }) {
-  return (
-    <ResponsiveContainer>
-      <BarChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--line))" />
-        <XAxis dataKey="model_label" stroke="rgb(var(--muted))" fontSize={10} angle={-15} dy={8} />
-        <YAxis stroke="rgb(var(--muted))" fontSize={11} />
-        <Tooltip contentStyle={tooltipStyle} />
-        <Bar dataKey="requests" fill="rgb(var(--good))" radius={[4, 4, 0, 0]} />
-      </BarChart>
-    </ResponsiveContainer>
-  )
-}
-
-function Latency({ data }: { data: any[] }) {
-  const series = data.map((d) => ({ ...d, bucket: new Date(d.bucket).toLocaleTimeString([], { hour: "2-digit" }) }))
-  return (
-    <ResponsiveContainer>
-      <LineChart data={series}>
-        <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--line))" />
-        <XAxis dataKey="bucket" stroke="rgb(var(--muted))" fontSize={11} />
-        <YAxis stroke="rgb(var(--muted))" fontSize={11} />
-        <Tooltip contentStyle={tooltipStyle} />
-        <Legend />
-        <Line type="monotone" dataKey="p50" stroke="rgb(var(--accent))" strokeWidth={2} dot={false} />
-        <Line type="monotone" dataKey="p95" stroke="rgb(var(--bad))" strokeWidth={2} dot={false} />
-      </LineChart>
-    </ResponsiveContainer>
-  )
-}
-
-function ProviderHealth({ rows }: { rows: any[] }) {
-  if (rows.length === 0) return <div className="text-muted text-sm">No providers configured.</div>
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      {rows.map((p) => (
-        <div key={p.id} className="card p-3 flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <div className="font-medium">{p.name}</div>
-            <span className={p.healthy ? "chip chip-good" : "chip chip-bad"}>
-              {p.healthy ? "Healthy" : `Down (${p.consecutive_failures})`}
-            </span>
+    <>
+      <p className="mb-5"><strong className="text-2xl font-semibold">{count(all)}</strong> requests, <span className={failed ? "text-bad" : "text-muted"}>{count(failed)} failed</span></p>
+      <div className="h-36 flex border-b border-line-strong">
+        {hours.map((h) => (
+          <div key={h.at.getTime()} title={`${time(h.at)}: ${h.all} requests, ${h.failed} failed`} className="flex-1 h-full px-px sm:px-0.5 flex flex-col justify-end">
+            <div className="bg-fill" style={{ height: `${(h.failed / top) * 100}%` }} />
+            <div className="bg-text" style={{ height: `${((h.all - h.failed) / top) * 100}%` }} />
           </div>
-          <div className="text-xs text-muted truncate font-mono">{p.base_url}</div>
-          <div className="flex items-center justify-between text-xs text-muted">
-            <span>{p.provider_type}</span>
-            <span>{p.last_failure_at ? `Last fail: ${new Date(p.last_failure_at).toLocaleString()}` : "No failures"}</span>
-          </div>
-        </div>
-      ))}
-    </div>
+        ))}
+      </div>
+      <div className="mt-2 flex justify-between text-sm text-muted"><span>{time(hours[0]!.at)}</span><span>Now</span></div>
+    </>
   )
-}
-
-const tooltipStyle = {
-  background: "rgb(var(--panel))",
-  border: "1px solid rgb(var(--line))",
-  borderRadius: 8,
-  color: "rgb(var(--text))",
-  fontSize: 12,
 }
