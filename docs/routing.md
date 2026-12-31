@@ -15,7 +15,8 @@ One process uses one processor core and writes about 250 to 300 answers at a tim
 
 ## Client-visible headers
 
-- `x-zen-model`: selected provider/model label.
+- `x-zen-model`: for an administrator the selected provider/model label, for a customer the name that was requested. The `model` field of an answer follows the same rule.
+- `x-nezcode-vision`: `1` when the model that answers can see pictures, otherwise `0`. The extension sends screenshots only after a `1`. If no model that sees is available, an agent request is answered without its pictures.
 - `x-zen-model-switched: true`: a prior conversation pin could not serve the request and a new model was pinned.
 - `x-zen-model-substituted: true`: an explicit non-alias model request fell back after it could not be served.
 - `x-zen-model-requested`: the explicit requested model when substitution occurs.

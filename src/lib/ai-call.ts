@@ -261,6 +261,14 @@ function mapToolChoice(tc?: any) {
   return undefined
 }
 
+/** The same conversation for a model that cannot see: each picture becomes a note. */
+function withoutPictures(messages: ModelMessage[]): ModelMessage[] {
+  const picture = (part: any) => part?.type === "image_url" || part?.type === "image"
+  return messages.map((m: any) => m.role === "user" && Array.isArray(m.content) && m.content.some(picture)
+    ? { ...m, content: m.content.map((part: any) => picture(part) ? { type: "text", text: "[A picture that cannot be shown here]" } : part) }
+    : m)
+}
+
 /** Public helper: figure out what to actually send to the upstream given
  * a candidate's capabilities. If the model can't handle tools, drop them
  * (and `tool_choice`) entirely — providers that don't support tools will
@@ -276,7 +284,7 @@ export function adaptRequestForCapabilities(
   supportsVision: boolean,
 ): { messages: ModelMessage[]; tools?: any[]; toolChoice?: any } {
   if (supportsTools) {
-    return { messages, tools, toolChoice }
+    return { messages: supportsVision ? messages : withoutPictures(messages), tools, toolChoice }
   }
   // Drop tools + tool_choice — provider would 400 on either.
   if (!supportsVision) {

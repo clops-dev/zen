@@ -498,7 +498,16 @@ async function servableWhenHealthy(requirements: RouteRequirements): Promise<boo
   }
 }
 
-export async function pickRoute(
+/** The best model for a request. An agent whose screenshots no available model can see goes on
+ * without them; they are taken out before the request is sent. */
+export async function pickRoute(...args: Parameters<typeof route>): Promise<RouteTarget | null> {
+  const target = await route(...args)
+  const [start, max, tried, requirements, model, pinned, conversation] = args
+  if (target || !requirements?.requiresVision || !requirements.requiresTools) return target
+  return route(start, max, tried, { ...requirements, requiresVision: false }, model, pinned, conversation)
+}
+
+async function route(
   startTier: ComplexityTier,
   maxTier: ComplexityTier = "complex",
   excludeModelRowIds: Set<string> = new Set(),

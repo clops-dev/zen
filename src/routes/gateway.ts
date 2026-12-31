@@ -613,6 +613,11 @@ async function complete(c: Context, held: Held): Promise<Response> {
     }
   }
 
+  /** Customers see the name they asked for. Which model answers is our business, and an administrator's. */
+  const shown = (target: RouteTarget): string => user.role === "admin" ? target.label : parsed.data.model || DEFAULT_MODEL
+  /** Tells the agent whether it may send pictures in this conversation. */
+  const sees = (target: RouteTarget): string => target.supportsVision ? "1" : "0"
+
   /** The request itself cannot be served, whatever the state of the providers. */
   const refuseRequest = (err: unknown): Response => {
     if (err instanceof ContextWindowExceededError) {
@@ -755,14 +760,15 @@ async function complete(c: Context, held: Held): Promise<Response> {
             c.header("x-zen-model-substituted", "true")
             c.header("x-zen-model-requested", reqModel)
           }
-          c.header("x-zen-model", target.label)
+          c.header("x-zen-model", shown(target))
+          c.header("x-nezcode-vision", sees(target))
 
           console.log(`[gateway] non-stream ${target.label} attempt=${attempt + 1}/${MAX_FALLBACK_ATTEMPTS} latencyMs=${latencyMs} tokens=${result.inputTokens}+${result.outputTokens} status=success`)
           return c.json({
             id: `chatcmpl-${Date.now()}`,
             object: "chat.completion",
             created: Math.floor(Date.now() / 1000),
-            model: target.label,
+            model: shown(target),
             choices: [{
               index: 0,
               message: { role: "assistant", content: result.content, ...(result.toolCalls?.length ? { tool_calls: result.toolCalls } : {}) },
@@ -855,7 +861,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
       }
 
       const { response, started: streamStarted, done, progress } = callStreaming(
-        target, messages as any, allowed.maxOutputTokens, temperature, target.label, tools, tool_choice, remainingMs,
+        target, messages as any, allowed.maxOutputTokens, temperature, shown(target), tools, tool_choice, remainingMs,
       )
       let startResult: StreamStartResult
       try {
@@ -1005,7 +1011,8 @@ async function complete(c: Context, held: Held): Promise<Response> {
   if (committedStream && committedTarget) {
     const headers: Record<string, string> = {
       ...SSE_HEADERS,
-      "x-zen-model": committedTarget.label,
+      "x-zen-model": shown(committedTarget),
+      "x-nezcode-vision": sees(committedTarget),
     }
     if (isSwitchedStream) headers["x-zen-model-switched"] = "true"
     if (isSubstitutedStream) {
