@@ -259,7 +259,7 @@ describe("P3: Routing — One coherent assistant per conversation & Gateway feat
       systemPrompt: "sys",
       firstUserMessage: "hello",
     })
-    expect(k1).toBe("explicit-conv-123")
+    expect(k1).toBe("user-1::explicit-conv-123")
 
     // 2. Fallback to hash
     const k2 = deriveConversationKey({

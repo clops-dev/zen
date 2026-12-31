@@ -10,6 +10,25 @@ const COUNT_OPTIONS_O200K = { allowedSpecial: "all" as typeof ALL_O200K }
 /** Upper range of what current vision models charge for one image. */
 const TOKENS_PER_IMAGE = 1500
 
+/** An agent sends its whole conversation again at every step. Counting is slow and blocks every
+ * other customer, so the counts of long texts are remembered, by hash: no text is kept. */
+const KNOWN_MAX = 50_000
+const known = new Map<string, number>()
+
+function remembered(count: (text: string, options: any) => number, name: string) {
+  return (text: string, options: any): number => {
+    if (text.length < 200) return count(text, options)
+    const key = `${name}:${text.length}:${Bun.hash(text)}`
+    const total = known.get(key) ?? count(text, options)
+    known.delete(key)
+    known.set(key, total)
+    if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!)
+    return total
+  }
+}
+const cl100k = remembered(countCl100k as any, "cl100k")
+const o200k = remembered(countO200k as any, "o200k")
+
 export type TokenizerType = "o200k" | "cl100k" | "anthropic" | "gemini" | "approx"
 
 export interface TokenCountInput {
@@ -38,7 +57,7 @@ export interface TokenCountInput {
 export function countInputTokens(input: TokenCountInput): number {
   const normTokenizer = (input.tokenizer?.toLowerCase() ?? "cl100k") as TokenizerType
   const isO200k = normTokenizer === "o200k" || normTokenizer.includes("o200k")
-  const counter = isO200k ? countO200k : countCl100k
+  const counter = isO200k ? o200k : cl100k
   const options = isO200k ? COUNT_OPTIONS_O200K : COUNT_OPTIONS_CL100K
 
   let total = PER_REQUEST_OVERHEAD

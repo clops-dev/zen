@@ -39,7 +39,7 @@ import { embeddedImage } from "../lib/message-normalizer"
 import { reevaluateDeviceSignal } from "../lib/abuse-signals"
 import { apiError, outOfCredits, topUpUrl } from "../lib/api-error"
 import { siteUrl } from "../lib/mailer"
-import { DEFAULT_MODEL, NAME, isOurModel } from "../lib/brand"
+import { DEFAULT_MODEL, NAME, isOurModel, modelName } from "../lib/brand"
 import { accountState, MIN_REQUEST_USD, usdToDt } from "../lib/credits"
 
 export const gateway = new Hono()
@@ -518,7 +518,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
   let breakLoopErr: unknown = null
 
   const affinityStore = getAffinityStore()
-  const sessionId = c.req.header("x-session-id") ?? c.req.header("x-zen-conversation-id") ?? c.req.header("x-cursor-session-id") ?? null
+  const sessionId = c.req.header("x-session-id") ?? c.req.header("x-session-affinity") ?? c.req.header("x-zen-conversation-id") ?? c.req.header("x-cursor-session-id") ?? null
   const firstUserMsg = (messages as any[]).find((m: any) => m.role === "user")?.content
   const firstUserText = typeof firstUserMsg === "string" ? firstUserMsg : (Array.isArray(firstUserMsg) ? JSON.stringify(firstUserMsg) : null)
   const systemMsg = (messages as any[]).find((m: any) => m.role === "system")?.content
@@ -526,6 +526,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
 
   const convKey = deriveConversationKey({
     sessionId,
+    scope: `${modelName(parsed.data.model ?? DEFAULT_MODEL)}:${isAgentRequest(messages as any[], tools) ? "agent" : "chat"}`,
     apiKeyId: user.id,
     systemPrompt: systemText,
     firstUserMessage: firstUserText,

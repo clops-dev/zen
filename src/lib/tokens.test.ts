@@ -138,3 +138,15 @@ describe("defaultReserveFor", () => {
     expect(defaultReserveFor(1000)).toBe(2048)
   })
 })
+
+describe("remembered counts", () => {
+  test("are the same as fresh ones, for each tokenizer", () => {
+    const long = "const value = await fetch(url, { headers })\n".repeat(200)
+    const count = (text: string, tokenizer: string) => countInputTokens({ messages: [{ role: "user", content: text }], tokenizer })
+    for (const kind of ["cl100k", "o200k", "anthropic"]) {
+      const fresh = count(long, kind)
+      expect(count(long, kind)).toBe(fresh)
+      expect(count(long + "x y z", kind)).toBeGreaterThan(fresh)
+    }
+  })
+})

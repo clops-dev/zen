@@ -98,15 +98,17 @@ export function setAffinityStore(store: ConversationAffinityStore): void {
 
 export function deriveConversationKey(opts: {
   sessionId?: string | null
+  /** What the pin is for: the model the customer asked for, and agent work or a side job such as a title. */
+  scope?: string
   apiKeyId: string
   systemPrompt?: string | null
   firstUserMessage?: string | null
 }): string {
   if (opts.sessionId && opts.sessionId.trim()) {
-    return opts.sessionId.trim()
+    return `${opts.apiKeyId}:${opts.scope ?? ""}:${opts.sessionId.trim()}`
   }
   const normSystem = (opts.systemPrompt || "").trim().toLowerCase()
   const normUser = (opts.firstUserMessage || "").trim().toLowerCase()
-  const payload = `${opts.apiKeyId}:${normSystem}:${normUser}`
+  const payload = `${opts.apiKeyId}:${opts.scope ?? ""}:${normSystem}:${normUser}`
   return createHash("sha256").update(payload).digest("hex")
 }

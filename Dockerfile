@@ -65,7 +65,9 @@ ARG GIT_SHA=unknown
 ENV VERSION=${VERSION} \
     GIT_SHA=${GIT_SHA} \
     NODE_ENV=production \
+    BUN_CONFIG_MAX_HTTP_REQUESTS=5000 \
     PORT=8787
+# Bun allows 256 calls at a time unless told otherwise, and every answer being written is one.
 
 # Run as the non-root `bun` user that the oven/bun image ships with (uid 1000).
 # WORKDIR is set before USER so the directory is created by root then owned

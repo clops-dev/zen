@@ -19,7 +19,13 @@ describe("P3.1: Conversation Affinity & Sticky Routing", () => {
       systemPrompt: "You are a helpful assistant",
       firstUserMessage: "hello",
     })
-    expect(key).toBe("session-abc-123")
+    expect(key).toContain("session-abc-123")
+
+    // The same session id of another customer, model or kind of work is another pin.
+    const base = { sessionId: "session-abc-123", apiKeyId: "key-1", scope: "nezcode/auto:agent" }
+    const keys = [base, { ...base, apiKeyId: "key-2" }, { ...base, scope: "nezcode/fast:agent" }, { ...base, scope: "nezcode/auto:chat" }].map(deriveConversationKey)
+    expect(new Set(keys).size).toBe(4)
+    expect(deriveConversationKey(base)).toBe(keys[0]!)
   })
 
   test("derives deterministic hash key when x-session-id is absent", () => {

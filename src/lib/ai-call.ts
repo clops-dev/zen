@@ -248,6 +248,10 @@ function mapTools(tools?: any[]): Record<string, any> | undefined {
   return Object.keys(result).length > 0 ? result : undefined
 }
 
+function toolNamed(tools: any[] | undefined, name: string): any {
+  return tools?.find((t) => t?.function?.name === name)
+}
+
 function mapToolChoice(tc?: any) {
   if (!tc) return undefined
   if (tc === "none" || tc === "auto" || tc === "required") return tc
@@ -300,6 +304,21 @@ export function adaptRequestForCapabilities(
   return { messages, tools: undefined, toolChoice: undefined }
 }
 
+const SCALAR = ["string", "number", "integer", "boolean", "null"]
+
+/** Whether a declared property can only hold a simple value, so that text in it is really text. */
+function isScalar(property: any): boolean {
+  if (!property || typeof property !== "object") return false
+  if (Array.isArray(property.anyOf)) return property.anyOf.every(isScalar)
+  const types = Array.isArray(property.type) ? property.type : [property.type]
+  return types.every((type: unknown) => SCALAR.includes(type as string))
+}
+
+/** Arguments that never need the repair of `normalizeToolArgs` can be sent on while they are written. */
+function canStreamArgs(tool: any): boolean {
+  return Object.values(tool?.function?.parameters?.properties ?? {}).every(isScalar)
+}
+
 /**
  * Normalize tool call arguments into a properly JSON-serialized string
  * for the OpenAI wire format.
@@ -309,12 +328,13 @@ export function adaptRequestForCapabilities(
  * JSON string (e.g. `{"todos":"[{\"content\":\"...\"}]"}`). In that case
  * the AI SDK hands us an object where some values are strings that
  * parse as arrays/objects. We detect this per-value and unwrap one level
- * so the downstream client gets the correct native structure.
+ * so the downstream client gets the correct native structure. A value that the
+ * tool itself declares as text is left alone: it may be the content of a JSON file.
  *
  * The function always returns a JSON-stringified string as required by
  * the OpenAI tool-calls spec.
  */
-function normalizeToolArgs(args: unknown): string {
+function normalizeToolArgs(args: unknown, tool?: any): string {
   if (typeof args === "string") {
     // Already a string — the SDK passed through a raw unparsed value.
     // Return as-is (it's already a valid JSON string for the wire format).
@@ -325,7 +345,7 @@ function normalizeToolArgs(args: unknown): string {
     // JSON-serialized strings representing arrays or objects.
     const unwrapped: Record<string, unknown> = {}
     for (const [key, val] of Object.entries(args as Record<string, unknown>)) {
-      if (typeof val === "string") {
+      if (typeof val === "string" && !isScalar(tool?.function?.parameters?.properties?.[key])) {
         try {
           const parsed = JSON.parse(val)
           if (typeof parsed === "object" && parsed !== null) {
@@ -992,6 +1012,8 @@ function normalizeSseToolCallResponse(res: Response): Response {
   }
 
   function transformLine(line: string): string {
+    // Only tool calls are changed: do not parse every word of an answer.
+    if (!line.includes('"tool_calls"')) return line
     const trimmed = line.trim()
     if (!trimmed.startsWith("data:")) return line
 
@@ -1034,13 +1056,10 @@ function normalizeSseToolCallResponse(res: Response): Response {
         }
 
         buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split("\n")
-        buffer = lines.pop() ?? ""
-
-        for (const line of lines) {
-          const transformed = transformLine(line)
-          controller.enqueue(encoder.encode(transformed + "\n"))
-        }
+        const end = buffer.lastIndexOf("\n") + 1
+        const ready = buffer.slice(0, end)
+        buffer = buffer.slice(end)
+        controller.enqueue(ready ? encoder.encode(ready.split("\n").map(transformLine).join("\n")) : new Uint8Array(0))
       } catch (err) {
         controller.error(err)
       }
@@ -1523,7 +1542,7 @@ export async function callNonStreaming(
       toolCalls: result.toolCalls?.map((t: any) => ({
         id: t.toolCallId,
         type: "function",
-        function: { name: t.toolName, arguments: normalizeToolArgs(t.args ?? t.input) }
+        function: { name: t.toolName, arguments: normalizeToolArgs(t.args ?? t.input, toolNamed(adapted.tools, t.toolName)) }
       })),
       inputTokens: result.usage.inputTokens ?? 0,
       outputTokens: result.usage.outputTokens ?? 0,
@@ -1707,6 +1726,8 @@ export function callStreaming(
   let cancelled = false
   let toolIndex = 0 // clients tell parallel tool calls apart by this index
   let gotToolCalls = false  // track if any tool-call chunks were sent
+  // Tool calls that are being written. `index` is set once the customer has the start of it.
+  const writing = new Map<string, { name: string; live: boolean; text: string; index?: number }>()
   const created = Math.floor(Date.now() / 1000)
   const id = `chatcmpl-${Date.now()}`
   const requestStartedAt = Date.now()
@@ -1806,6 +1827,8 @@ const stream = new ReadableStream({
           const isContentChunk =
             chunk.type === 'text-delta' ||
             chunk.type === 'reasoning-delta' ||
+            chunk.type === 'tool-input-start' ||
+            chunk.type === 'tool-input-delta' ||
             chunk.type === 'tool-call' ||
             chunk.type === 'tool-result'
           if (isContentChunk) {
@@ -1858,7 +1881,49 @@ const stream = new ReadableStream({
             }
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(responseChunk)}\n\n`))
             lastEnqueueAt = Date.now()
+          } else if (chunk.type === 'tool-input-start') {
+            writing.set(chunk.id, { name: chunk.toolName, live: canStreamArgs(toolNamed(adapted.tools, chunk.toolName)), text: "" })
+          } else if (chunk.type === 'tool-input-delta') {
+            const item = writing.get(chunk.id)
+            if (!item?.live) continue
+            item.text += chunk.delta
+            const begun = item.text.trimStart()
+            // Anything but an object waits for the end, where it is repaired.
+            if (begun && !begun.startsWith("{")) item.live = false
+            if (!begun || !item.live) continue
+            const first = item.index === undefined
+            if (first) {
+              item.index = toolIndex++
+              gotToolCalls = true
+              extraOutput += item.name
+              if (!gotAnyContent) {
+                gotAnyContent = true
+                settleStarted({ ok: true })
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+                  id, object: "chat.completion.chunk", created, model: modelLabel,
+                  choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }]
+                })}\n\n`))
+              }
+            }
+            const text = first ? item.text : chunk.delta
+            extraOutput += text
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+              id, object: "chat.completion.chunk", created, model: modelLabel,
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: item.index,
+                    ...(first ? { id: chunk.id, type: "function" } : {}),
+                    function: { ...(first ? { name: item.name } : {}), arguments: text },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            })}\n\n`))
+            lastEnqueueAt = Date.now()
           } else if (chunk.type === 'tool-call') {
+            if (writing.get(chunk.toolCallId)?.index !== undefined) continue // the customer has it already
             if (!gotAnyContent) {
               gotAnyContent = true
               settleStarted({ ok: true })
@@ -1869,7 +1934,8 @@ const stream = new ReadableStream({
             }
             gotToolCalls = true
             const rawArgs = (chunk as any).args ?? (chunk as any).input
-            extraOutput += chunk.toolName + normalizeToolArgs(rawArgs)
+            const args = normalizeToolArgs(rawArgs, toolNamed(adapted.tools, chunk.toolName))
+            extraOutput += chunk.toolName + args
             const responseChunk = {
               id, object: "chat.completion.chunk", created, model: modelLabel,
               choices: [{
@@ -1882,7 +1948,7 @@ const stream = new ReadableStream({
                     type: "function",
                     function: {
                       name: chunk.toolName,
-                      arguments: normalizeToolArgs(rawArgs)
+                      arguments: args
                     }
                   }]
                 },
