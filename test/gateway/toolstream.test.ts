@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { createTestDb, type SeedUser, type TestDb } from "../harness/db-helpers"
 import { setSql } from "../../src/lib/db"
+import { getAffinityStore } from "../../src/lib/affinity"
+import { pickFor } from "../../src/lib/routing"
 import app from "../../src/server"
 
 // What the customer sees while the AI is writing a tool call.
@@ -154,8 +156,24 @@ describe("one conversation", () => {
     delete process.env.DETERMINISTIC_ROUTING
     const first = await say("chat-a", "nezcode/auto", "start")
     const later: string[] = []
-    for (let i = 0; i < 12; i++) later.push(await say("chat-a", "nezcode/auto", `another beginning ${i}`))
+    for (let i = 0; i < 12; i++) {
+      // Half of the time as another process, which has not seen this conversation.
+      if (i % 2) await getAffinityStore().clear()
+      later.push(await say("chat-a", "nezcode/auto", `another beginning ${i}`))
+    }
     process.env.DETERMINISTIC_ROUTING = before
     expect(new Set([first, ...later]).size).toBe(1)
+  })
+
+  test("is spread by weight, and only the conversations of a lost model move", () => {
+    const items = [{ model_row_id: "a", weight: 3 }, { model_row_id: "b", weight: 1 }, { model_row_id: "c", weight: 0 }]
+    const chats = Array.from({ length: 4000 }, (_, i) => `chat-${i}`)
+    const before = chats.map((chat) => pickFor(items, chat)!.model_row_id)
+    const share = before.filter((id) => id === "a").length / chats.length
+    expect(share).toBeGreaterThan(0.71)
+    expect(share).toBeLessThan(0.79)
+    expect(before).not.toContain("c")
+    const more = [...items, { model_row_id: "d", weight: 1 }]
+    chats.forEach((chat, i) => expect([before[i]!, "d"]).toContain(pickFor(more, chat)!.model_row_id))
   })
 })

@@ -698,6 +698,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
           requirements,
           parsed.data.model,
           initialPinnedRowId,
+          convKey,
         )
         if (!target) break
         tried.add(target.modelRowId)
@@ -840,6 +841,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
         requirements,
         parsed.data.model,
         initialPinnedRowId,
+        convKey,
       )
       if (!target) break
       tried.add(target.modelRowId)

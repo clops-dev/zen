@@ -112,8 +112,18 @@ export interface CachedModelHealth {
 
 export const modelHealthCache = new Map<string, CachedModelHealth>()
 
-function weightedPick<T extends { weight: number }>(items: T[]): T | null {
+/** Chooses among equals by weight, always the same one for the same conversation: every process of the
+ * gateway agrees without shared memory, and a model that goes down moves only its own conversations
+ * (weighted rendezvous hashing). */
+export function pickFor<T extends { weight: number; model_row_id: string }>(items: T[], conversation: string): T | null {
+  const score = (item: T) =>
+    item.weight / -Math.log((Number(BigInt(Bun.hash(`${conversation}:${item.model_row_id}`)) % 1_000_000_007n) + 1) / 1_000_000_009)
+  return items.reduce<T | null>((best, item) => (best === null || score(item) > score(best) ? item : best), null)
+}
+
+function weightedPick<T extends { weight: number; model_row_id: string }>(items: T[], conversation?: string): T | null {
   if (items.length === 0) return null
+  if (conversation && process.env.DETERMINISTIC_ROUTING !== "1") return pickFor(items, conversation)
   const total = items.reduce((s, i) => s + i.weight, 0)
   if (total <= 0) return items[0] ?? null
   if (process.env.DETERMINISTIC_ROUTING === "1") return items[0] ?? null
@@ -495,6 +505,7 @@ export async function pickRoute(
   requirements: RouteRequirements = {},
   requestedModel?: string,
   pinnedModelRowId?: string,
+  conversation?: string,
 ): Promise<RouteTarget | null> {
   const now = Date.now()
   const largestSink: { value: number | null } = { value: null }
@@ -593,7 +604,7 @@ export async function pickRoute(
       // P3.9: Route within a tier by capability, then by quality_score, then weighted random ONLY among equals
       const maxQuality = Math.max(...validCandidates.map(c => c.quality_score ?? 0))
       const topEquals = validCandidates.filter(c => (c.quality_score ?? 0) === maxQuality)
-      const pick = weightedPick(topEquals)
+      const pick = weightedPick(topEquals, conversation)
       if (pick) return toTarget(pick)
     }
   }
@@ -611,7 +622,7 @@ export async function pickRoute(
     if (validAny.length > 0) {
       const maxQuality = Math.max(...validAny.map(c => c.quality_score ?? 0))
       const topEquals = validAny.filter(c => (c.quality_score ?? 0) === maxQuality)
-      const pick = weightedPick(topEquals)
+      const pick = weightedPick(topEquals, conversation)
       if (pick) return toTarget(pick)
     }
   } catch (err) {

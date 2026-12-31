@@ -6,10 +6,12 @@ Each chat request is routed in this order:
 2. The local `ConversationAffinityStore` is checked. A healthy pinned model that meets the request's context and capability requirements wins.
 3. Agent traffic (a `tools` request, tool result, or assistant `tool_calls`) uses `AGENT_TIER`; other requests classify the last user message.
 4. Candidates are filtered for provider/model health, tools, vision, JSON mode, and usable context.
-5. The highest `quality_score` wins; weighted random selection is used only between equally scored candidates.
+5. The highest `quality_score` wins; equally scored candidates share the conversations by weight.
 6. Before first output, failed candidates are recorded in the failover chain and another candidate is tried, subject to `MAX_FALLBACK_ATTEMPTS` and `REQUEST_DEADLINE_MS`.
 
-The in-memory affinity store is a sliding one-hour TTL LRU (10,000 entries by default). It is intentionally per process: with round-robin traffic across N replicas, affinity is only reliable for consecutive requests that reach the same replica. Replace `ConversationAffinityStore` with a shared implementation (for example Redis) before relying on affinity across replicas. As a temporary deployment option, configure HAProxy stickiness by API key; do not use this as a substitute for shared affinity when API keys are shared by several conversations.
+The conversation key is the session id (`x-session-id`, or `x-session-affinity` from the NezCode apps) together with the customer, the requested model and whether the request is agent work. The pin itself is kept in the memory of one process for an hour. Among models of equal quality the choice is made from the conversation key, not at random, so several processes choose the same model without sharing anything. Only a conversation that had to move to another model after a failure can differ between processes, until the failed model is healthy again.
+
+One process uses one processor core and writes about 250 to 300 answers at a time comfortably. Run more processes behind HAProxy for more.
 
 ## Client-visible headers
 

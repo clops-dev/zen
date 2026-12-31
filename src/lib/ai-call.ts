@@ -1059,7 +1059,8 @@ function normalizeSseToolCallResponse(res: Response): Response {
         const end = buffer.lastIndexOf("\n") + 1
         const ready = buffer.slice(0, end)
         buffer = buffer.slice(end)
-        controller.enqueue(ready ? encoder.encode(ready.split("\n").map(transformLine).join("\n")) : new Uint8Array(0))
+        const text = ready.includes('"tool_calls"') ? ready.split("\n").map(transformLine).join("\n") : ready
+        controller.enqueue(text ? encoder.encode(text) : new Uint8Array(0))
       } catch (err) {
         controller.error(err)
       }
