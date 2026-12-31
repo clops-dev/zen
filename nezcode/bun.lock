@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "zencode",
+      "name": "nezcode",
       "dependencies": {
         "autoprefixer": "^10.5.5",
         "lucide-react": "^1.41.0",

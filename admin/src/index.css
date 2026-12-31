@@ -9,7 +9,7 @@
   font-display: swap;
 }
 
-/* The same colours as the customer site (zencode/src/index.css). */
+/* The same colours as the customer site (nezcode/src/index.css). */
 @layer base {
   :root {
     color-scheme: light;

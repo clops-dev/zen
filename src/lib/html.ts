@@ -9,7 +9,7 @@ const DARK = `
     --bg: #0b0b0d; --panel: #141417; --panel-2: #1d1d21; --line: #2a2a30; --line-strong: #45454d;
     --text: #f5f5f6; --muted: #a3a3ab; --accent-text: #ff6066; --good: #4ade80; color-scheme: dark;`
 
-/** Same colours as the customer portal (zencode/src/index.css). */
+/** Same colours as the customer portal (nezcode/src/index.css). */
 const STYLE = `
   @font-face { font-family: "Instrument Sans"; src: url("${PORTAL}/brand/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
   :root {

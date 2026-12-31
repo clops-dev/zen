@@ -94,7 +94,7 @@ jobs:
       # ── Typecheck ──────────────────────────────────────────────────────────
       # P1.5: zero-error baseline. Any tsc error fails the build.
       - name: Install portal dependencies
-        run: cd zencode && bun install --frozen-lockfile
+        run: cd nezcode && bun install --frozen-lockfile
 
       - name: Typecheck (zero errors required)
         run: bun run typecheck
@@ -165,7 +165,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: cd zencode && bun install --frozen-lockfile && bun run build
+      - run: cd nezcode && bun install --frozen-lockfile && bun run build
 
   # ---------------------------------------------------------------------------
   # Job 4: Docker build + tag

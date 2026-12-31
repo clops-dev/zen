@@ -23,7 +23,7 @@
 # ── Build outputs ─────────────────────────────────────────────────────────
 admin/dist
 admin/.vite
-zencode/dist
+nezcode/dist
 
 # ── TypeScript build info ─────────────────────────────────────────────────
 tsconfig.tsbuildinfo

@@ -1,7 +1,7 @@
 # AGENTS.md — Zen Gateway (read this before every task)
 
 ## What this project is
-A standalone AI gateway: an OpenAI-compatible `/v1` API in front of many upstream providers, with complexity-tier routing, cross-model fallback, per-user prepaid credits, API keys, an admin SPA (`/admin2`) and a user portal SPA (`/nezcode`, source in `zencode/`). The goal of the current program of work is **Cursor-grade behavior** (stable model within a conversation, correct streaming and tool calls, low latency, no silent failures, working embeddings and autocomplete).
+A standalone AI gateway: an OpenAI-compatible `/v1` API in front of many upstream providers, with complexity-tier routing, cross-model fallback, per-user prepaid credits, API keys, an admin SPA (`/admin2`) and a user portal SPA (`/nezcode`, source in `nezcode/`). The goal of the current program of work is **Cursor-grade behavior** (stable model within a conversation, correct streaming and tool calls, low latency, no silent failures, working embeddings and autocomplete).
 
 The plan lives in `docs/ROADMAP.md`. Items have IDs like `P2.3`. Each phase has its own prompt file. You are executing exactly one phase per session.
 
@@ -27,7 +27,7 @@ Bun 1.3.14 · Hono 4 · TypeScript · `postgres` (postgres-js) against Neon (poo
 | `src/lib/session.ts`, `password.ts`, `apikeys.ts` | HMAC cookie session (30 d, role inside), bcryptjs, sha256 API-key hashes |
 | `src/middleware/*` | `api-key`, `rate-limit` (Postgres-backed, keyed by user+IP), `session-auth`, `request-id` |
 | `migrations/001…020` | Applied migrations. **Never edit.** New ones start at `021` |
-| `admin/`, `zencode/` | React SPAs (built with Vite) |
+| `admin/`, `nezcode/` | React SPAs (built with Vite) |
 | `haproxy.cfg`, `docker-compose*.yml`, `Dockerfile`, `.github/workflows/ci.yml` | Deploy and CI |
 
 ## Current `/v1/chat/completions` lifecycle

@@ -19,7 +19,7 @@ for (const name of ["SUPPORT_EMAIL", "SELLER_NAME"] as const) {
   if (brand[name] === (name as string)) problems.push(`src/lib/brand.ts: ${name} is still a placeholder`)
 }
 
-for (const dir of ["src", "zencode/dist", "admin/dist"]) {
+for (const dir of ["src", "nezcode/dist", "admin/dist"]) {
   if (!existsSync(root + dir)) {
     problems.push(`${dir} is missing: build it first`)
     continue

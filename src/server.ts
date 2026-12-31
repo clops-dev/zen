@@ -159,13 +159,13 @@ v1.route("/auth", deviceAuth) // POST /v1/auth/device/start, GET /v1/auth/device
 v1.route("/", gateway) // POST /v1/chat/completions, GET /v1/models
 app.route("/v1", v1)
 
-// Google OAuth routes for the zencode user portal.
+// Google OAuth routes for the nezcode user portal.
 app.route("/auth", googleAuth)
 
 // Public pricing data used by the landing page.
 app.get("/public-api/credit-packages", (c) => c.json({ packages: CREDIT_PACKAGES, dt_per_usd: DT_PER_USD }))
 
-// Protected JSON API for the zencode React SPA (/user-api/*).
+// Protected JSON API for the nezcode React SPA (/user-api/*).
 app.route("/user-api", userApi)
 
 // Legacy user-facing web UI (login / signup / per-user dashboard /
@@ -191,35 +191,35 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const spaDir = path.resolve(here, "..", "admin", "dist")
 
 // ---------------------------------------------------------------------------
-// Customer portal SPA (built by zencode/dist). Mounted at /nezcode.
+// Customer portal SPA (built by nezcode/dist). Mounted at /nezcode.
 // Vite is configured with `base: "/nezcode/"` so built assets live at
 // /nezcode/assets/... and the SPA client-side router handles /nezcode/*.
 // ---------------------------------------------------------------------------
-const zencodeSpaDir = path.resolve(here, "..", "zencode", "dist")
+const portalDir = path.resolve(here, "..", "nezcode", "dist")
 
-if (existsSync(zencodeSpaDir) && statSync(zencodeSpaDir).isDirectory()) {
+if (existsSync(portalDir) && statSync(portalDir).isDirectory()) {
   app.get("/nezcode/assets/*", (c) => {
     const rel = c.req.path.replace(/^\/nezcode\//, "")
-    return serveAsset(zencodeSpaDir, rel, c.req.raw)
+    return serveAsset(portalDir, rel, c.req.raw)
   })
 
-  const serveZencodeIndex = () => servePage(path.join(zencodeSpaDir, "index.html"))
-  app.get("/nezcode", serveZencodeIndex)
-  app.get("/nezcode/*", serveZencodeIndex)
+  const servePortal = () => servePage(path.join(portalDir, "index.html"))
+  app.get("/nezcode", servePortal)
+  app.get("/nezcode/*", servePortal)
 } else {
-  const zencodeHolder = (c: any) =>
+  const portalHolder = (c: any) =>
     c.html(
       `<!doctype html><meta charset=utf-8>
       <body style="background:#0c0a09;color:#fafaf9;font-family:system-ui;padding:48px">
       <h1 style="color:#ef4444">${NAME} portal not built</h1>
       <p>Run the build once:</p>
-      <pre style="background:#1c1917;color:#ef4444;padding:12px;border-radius:6px">cd zencode && npm install && npm run build</pre>
+      <pre style="background:#1c1917;color:#ef4444;padding:12px;border-radius:6px">cd nezcode && bun install && bun run build</pre>
       <p>After that, ${PORTAL} will serve the React SPA.</p>
       </body>`,
       503,
     )
-  app.get("/nezcode", zencodeHolder)
-  app.get("/nezcode/*", zencodeHolder)
+  app.get("/nezcode", portalHolder)
+  app.get("/nezcode/*", portalHolder)
 }
 
 if (existsSync(spaDir) && statSync(spaDir).isDirectory()) {

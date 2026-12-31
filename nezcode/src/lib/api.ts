@@ -3,7 +3,7 @@
  *
  * - Automatically includes credentials (session cookie) on every request.
  * - Throws ApiError on non-2xx responses so callers can handle them uniformly.
- * - Exposes typed helpers for every endpoint the zencode SPA needs.
+ * - Exposes typed helpers for every endpoint the nezcode SPA needs.
  */
 
 // ---------------------------------------------------------------------------
