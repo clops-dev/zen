@@ -211,17 +211,17 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("operations", () => {
     expect(await asked()).toBe(700)
   })
 
-  test("G-11: 8 parallel streams are served, a flood is not", async () => {
+  test("G-11: 32 parallel streams are served, a flood is not", async () => {
     await only("slow_first_token")
     const user = await db.seedUser({ creditsDt: 1000 })
-    const eight = await Promise.all(Array.from({ length: 8 }, () => chat(server.url, user, { stream: true })))
-    await Promise.all(eight.map((r) => r.text()))
-    expect(eight.filter((r) => r.status === 429)).toHaveLength(0)
+    const many = await Promise.all(Array.from({ length: 32 }, () => chat(server.url, user, { stream: true })))
+    await Promise.all(many.map((r) => r.text()))
+    expect(many.filter((r) => r.status === 429)).toHaveLength(0)
 
-    const flood = await Promise.all(Array.from({ length: 130 }, () =>
+    const flood = await Promise.all(Array.from({ length: 700 }, () =>
       chat(server.url, user, { messages: "invalid" }).then((r) => r.status)))
     expect(flood).toContain(429)
-    expect(flood.filter((s) => s !== 429).length).toBeGreaterThan(80)
+    expect(flood.filter((s) => s !== 429).length).toBeGreaterThan(500)
   })
 
   // -------------------------------------------------------------------------

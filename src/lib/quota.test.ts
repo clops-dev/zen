@@ -18,9 +18,9 @@ describe("Quota and Credit Freeze checks", () => {
       // SELECT credits_frozen FROM users
       if (q.includes("from users") && q.includes("credits_frozen")) {
         if (failFreezeLookup) throw new Error("freeze lookup unavailable")
-        const uid = values[0]
+        const uid = values.at(-1)
         const u = userRows.find(x => x.id === uid)
-        return u ? [u] : []
+        return u ? [{ ...u, balance_dt: userCreditRows.find(x => x.user_id === uid)?.balance_dt ?? 0 }] : []
       }
 
       if (q.includes("from user_credits")) {

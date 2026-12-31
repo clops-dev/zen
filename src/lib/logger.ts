@@ -39,7 +39,7 @@ function emit(level: Level, msg: string, fields?: Record<string, unknown>): void
     level,
     msg,
     env: ENV,
-    service: "zen-gateway",
+    service: "nezcode-gateway",
     version: process.env.VERSION ?? undefined,
     git_sha: process.env.GIT_SHA ?? undefined,
     ...(fields ?? {}),

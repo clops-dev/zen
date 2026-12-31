@@ -1,9 +1,11 @@
-/** One agent sends about 3 parallel calls and rarely more than one a second.
- * 0 in the environment switches a limit off. */
-export const DEFAULT_GATEWAY_RATE_LIMIT_RPM = 120
-/** Several customers may share an office or mobile address. */
-export const DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM = 600
-export const DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER = 8
+/** Far above what several agents of one customer need: it only stops a program
+ * that loops. The credits are the real limit. 0 in the environment switches a
+ * limit off. */
+export const DEFAULT_GATEWAY_RATE_LIMIT_RPM = 600
+/** Off: customers who share an office or mobile address must not block each
+ * other, and every request here already carries the key of an account. */
+export const DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM = 0
+export const DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER = 32
 export const GATEWAY_RATE_LIMIT_WINDOW_MS = 60_000
 export const GATEWAY_TOKEN_LIMIT_WINDOW_MS = 60_000
 

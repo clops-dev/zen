@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { sql, withDbResilience } from "../lib/db"
-import { requireApiKey } from "../middleware/api-key"
+import { forgetApiKey, requireApiKey } from "../middleware/api-key"
 import { rateLimit, acquireStreamSlot, releaseStreamSlot, checkTokenRateLimit } from "../middleware/rate-limit"
 import { classifyComplexity, isAgentRequest } from "../lib/complexity"
 import { env } from "../lib/env"
@@ -33,7 +33,7 @@ import { resolveBilledInputTokens } from "../lib/billing-tokens"
 import { SSE_HEADERS } from "../lib/sse-headers"
 import { log } from "../lib/logger"
 import { recordRequestMetrics, recordStageMs } from "../lib/metrics"
-import { getActiveUserDetailed } from "../lib/active-user"
+import { owners } from "../lib/memo"
 import { getClientIp } from "../lib/client-ip"
 import { embeddedImage } from "../lib/message-normalizer"
 import { reevaluateDeviceSignal } from "../lib/abuse-signals"
@@ -386,7 +386,7 @@ function freeStreamSlot(held: Held): void {
   if (id) releaseStreamSlot(held.userId, id).catch((err) => console.error("[gateway] stream slot release failed:", err))
 }
 
-gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, gatewayRateLimitIpRpm(), true), async (c) => {
+gateway.post("/chat/completions", requireApiKey({ quick: true }), rateLimit(gatewayRateLimitRpm(), GATEWAY_RATE_LIMIT_WINDOW_MS, gatewayRateLimitIpRpm(), true), async (c) => {
   const held: Held = { userId: c.var.apiUser.id }
   // One place gives back what was taken, on every path including a throw.
   try {
@@ -401,20 +401,29 @@ gateway.post("/chat/completions", requireApiKey(), rateLimit(gatewayRateLimitRpm
 
 async function complete(c: Context, held: Held): Promise<Response> {
   const user = c.var.apiUser
-  const activeUserLookup = await getActiveUserDetailed(user.id)
-  if (activeUserLookup.error || !activeUserLookup.user) {
-    return apiError(c, 503, "account_unavailable", "Your account could not be checked. Please retry shortly.", { retryAfter: 5 })
-  }
-  const activeUser = activeUserLookup.user
   const reqId = c.get("requestId") ?? c.req.header("x-request-id") ?? `req-${Date.now()}`
   const ip = getClientIp(c)
 
-  const body = await c.req.json().catch(() => null)
+  // User access depends strictly on the available credit balance. Read while
+  // the body, which can be large, is still arriving.
+  const [quota, body] = await Promise.all([
+    checkQuota(user.id, MIN_REQUEST_USD, user.keyId).catch((err) => {
+      log.error("account could not be checked", { request_id: reqId }, err)
+      return null
+    }),
+    c.req.json().catch(() => null),
+  ])
+  if (!quota) return apiError(c, 503, "account_unavailable", "Your account could not be checked. Please retry shortly.", { retryAfter: 5 })
+  if (!quota.active) {
+    forgetApiKey(c.req.header("Authorization"))
+    return apiError(c, 401, "invalid_api_key", "This API key is invalid or was revoked. Log in again.")
+  }
+  const activeUser = { role: quota.role, tier: user.tier }
   const parsed = chatCompletionsSchema.safeParse(body)
   if (!parsed.success) {
     return apiError(c, 400, "invalid_payload", "The request body is not a valid chat completion request.", { details: parsed.error.flatten() })
   }
-  if (user.unverified) {
+  if (quota.unverified) {
     return apiError(c, 403, "email_not_verified", `Confirm your email address to start using ${NAME}. Open the link we sent you, or ask for a new one.`, {
       verify_url: `${siteUrl()}/verify-email`,
     })
@@ -433,14 +442,9 @@ async function complete(c: Context, held: Held): Promise<Response> {
   // ---------------------------------------------------------------------------
   // Continuous abuse check: re-evaluate device collisions on use
   const deviceId = c.req.header("x-zen-device-id") ?? undefined
-  if (deviceId) {
+  if (deviceId && owners.due(`device:${user.id}:${deviceId.slice(0, 200)}`, 10 * 60_000)) {
     bg(reevaluateDeviceSignal(user.id, deviceId, reqId))
   }
-
-  // Credit check — user access depends strictly on available credit balance
-  // ---------------------------------------------------------------------------
-
-  const quota = await checkQuota(user.id, MIN_REQUEST_USD)
 
   if (!quota.allowed) {
     bg(recordRequest({ userId: user.id, ip, modelLabel: "n/a", status: "rejected", rejectReason: quota.reason, requestId: reqId }))

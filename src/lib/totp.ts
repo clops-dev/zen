@@ -1,3 +1,4 @@
+import { NAME } from "./brand"
 import { createHmac, createHash, randomBytes } from "node:crypto"
 
 // Base32 RFC 4648 alphabet
@@ -127,7 +128,7 @@ export function hashRecoveryCode(code: string): string {
 export function generateOtpAuthUri(
   accountName: string,
   secret: string,
-  issuer = "ZenGateway",
+  issuer = NAME,
 ): string {
   const label = `${encodeURIComponent(issuer)}:${accountName}`
   const encodedIssuer = encodeURIComponent(issuer)

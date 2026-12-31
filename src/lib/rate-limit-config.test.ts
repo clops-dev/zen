@@ -12,10 +12,11 @@ import {
 } from "./rate-limit-config"
 
 describe("gateway rate limit config", () => {
-  test("limits requests and streams by default, with room for one agent", () => {
-    expect(DEFAULT_GATEWAY_RATE_LIMIT_RPM).toBe(120)
-    expect(DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER).toBe(8)
-    expect(DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM).toBeGreaterThan(DEFAULT_GATEWAY_RATE_LIMIT_RPM)
+  test("limits requests and streams by default, with room for several agents", () => {
+    expect(DEFAULT_GATEWAY_RATE_LIMIT_RPM).toBe(600)
+    expect(DEFAULT_MAX_CONCURRENT_STREAMS_PER_USER).toBe(32)
+    // Customers behind one office address must not block each other.
+    expect(DEFAULT_GATEWAY_RATE_LIMIT_IP_RPM).toBe(0)
     expect(GATEWAY_RATE_LIMIT_WINDOW_MS).toBe(60_000)
     expect(GATEWAY_TOKEN_LIMIT_WINDOW_MS).toBe(60_000)
   })

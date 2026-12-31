@@ -10,7 +10,8 @@ export default defineConfig({
   base: "/admin2/",
   build: {
     outDir: "dist",
-    sourcemap: true,
+    // The maps would publish the source of the back office.
+    sourcemap: false,
     target: "es2022",
   },
   server: {

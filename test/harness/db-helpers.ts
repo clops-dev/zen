@@ -109,6 +109,9 @@ export async function createEmptyDb(): Promise<{ sql: ReturnType<typeof postgres
 }
 
 export async function createTestDb(): Promise<TestDb> {
+  // Suites change routes and accounts with plain SQL, which the gateway cannot
+  // notice. test/gateway/speed.test.ts switches the memory on and tests it.
+  process.env.ROUTE_CACHE_MS ??= "0"
   const empty = await createEmptyDb()
   const url = empty.url
 

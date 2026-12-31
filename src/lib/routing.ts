@@ -1,6 +1,7 @@
 import { DEFAULT_MODEL, isOurModel, modelName } from "./brand"
 import { decryptSecret } from "./crypto"
 import { log } from "./logger"
+import { catalog, memoMs } from "./memo"
 import { sql, withDbResilience } from "./db"
 import type { ComplexityTier } from "./db"
 
@@ -167,7 +168,7 @@ export const isCandidateAvailable = isCandidateAvailableWithModelHealth
 
 async function getTierCandidates(tier: ComplexityTier): Promise<Candidate[]> {
   const now = Date.now()
-  const rows = await withDbResilience(() => sql<Candidate[]>`
+  const rows = await catalog.get(`tier:${tier}`, () => withDbResilience(() => sql<Candidate[]>`
     SELECT
       m.id AS model_row_id, p.id AS provider_id, p.name AS provider_name,
       p.base_url, p.api_key, m.model_id,
@@ -203,13 +204,13 @@ async function getTierCandidates(tier: ComplexityTier): Promise<Candidate[]> {
       JOIN providers p ON p.id = m.provider_id
       WHERE tr.tier = ${tier} AND tr.enabled = true AND m.enabled = true AND p.enabled = true
     `
-  }) as any
+  })) as any
   return rows.filter((r: any) => isCandidateAvailableWithModelHealth(r, now))
 }
 
 async function getAnyCandidate(): Promise<Candidate[]> {
   const now = Date.now()
-  const rows = await withDbResilience(() => sql<Candidate[]>`
+  const rows = await catalog.get("any", () => withDbResilience(() => sql<Candidate[]>`
     SELECT
       m.id AS model_row_id, p.id AS provider_id, p.name AS provider_name,
       p.base_url, p.api_key, m.model_id,
@@ -242,7 +243,7 @@ async function getAnyCandidate(): Promise<Candidate[]> {
       JOIN providers p ON p.id = m.provider_id
       WHERE m.enabled = true AND p.enabled = true
     `
-  }) as any
+  })) as any
   const available = rows.filter((r: any) => isCandidateAvailableWithModelHealth(r, now))
   if (available.length === 0 && rows.length > 0) {
     return rows
@@ -333,7 +334,7 @@ export interface RouteRequirements {
 export async function findCandidateByModel(modelName: string): Promise<Candidate | null> {
   const clean = modelName.trim().toLowerCase().replace(/^zen\//, "")
   const now = Date.now()
-  const rows = await withDbResilience(() => sql<Candidate[]>`
+  const rows = await catalog.get(`model:${clean}`, () => withDbResilience(() => sql<Candidate[]>`
     SELECT
       m.id AS model_row_id, p.id AS provider_id, p.name AS provider_name,
       p.base_url, p.api_key, m.model_id,
@@ -380,14 +381,14 @@ export async function findCandidateByModel(modelName: string): Promise<Candidate
       ORDER BY p.healthy DESC, m.created_at ASC
       LIMIT 1
     `
-  }) as any
+  })) as any
   const available = rows.filter((r: any) => isCandidateAvailableWithModelHealth(r, now))
   return available[0] ?? rows[0] ?? null
 }
 
 export async function findCandidateByRowId(modelRowId: string): Promise<Candidate | null> {
   const now = Date.now()
-  const rows = await withDbResilience(() => sql<Candidate[]>`
+  const rows = await catalog.get(`row:${modelRowId}`, () => withDbResilience(() => sql<Candidate[]>`
     SELECT
       m.id AS model_row_id, p.id AS provider_id, p.name AS provider_name,
       p.base_url, p.api_key, m.model_id,
@@ -422,7 +423,7 @@ export async function findCandidateByRowId(modelRowId: string): Promise<Candidat
       WHERE m.id = ${modelRowId} AND m.enabled = true AND p.enabled = true
       LIMIT 1
     `
-  }) as any
+  })) as any
   const c = rows[0] ?? null
   if (c && isCandidateAvailableWithModelHealth(c, now)) {
     return c
@@ -439,12 +440,12 @@ export interface AliasResolution {
 export async function findAliasTarget(aliasName: string): Promise<AliasResolution | null> {
   const clean = modelName(aliasName)
   try {
-    const rows = await withDbResilience(() => sql<any[]>`
+    const rows = await catalog.get(`alias:${clean}`, () => withDbResilience(() => sql<any[]>`
       SELECT alias, target_model_id, target_tier
       FROM model_aliases
       WHERE lower(alias) = ${clean}
       LIMIT 1
-    `)
+    `))
     if (rows && rows.length > 0) {
       return {
         alias: rows[0].alias,
@@ -648,11 +649,14 @@ export async function reportRouteOutcome(
   const isSuccess = typeof outcome === "boolean" ? outcome : outcome.success
   const err = typeof outcome === "boolean" ? undefined : outcome.error
   const mid = modelRowId || (typeof outcome === "object" ? outcome.modelRowId : undefined)
+  let after = () => {}
 
   try {
     if (isSuccess) {
+      if (mid) modelHealthCache.set(mid, { healthy: true, health_state: "HEALTHY", cooldown_until: null })
+      // Every answer would otherwise rewrite the same two rows with the same values.
+      if (!catalog.due(`healthy:${providerId}:${mid ?? ""}`, memoMs())) return
       if (mid) {
-        modelHealthCache.set(mid, { healthy: true, health_state: "HEALTHY", cooldown_until: null })
         await withDbResilience(() => sql`
           INSERT INTO model_health (model_id, healthy, health_state, consecutive_failures, last_success_at, cooldown_until, last_failure_reason)
           VALUES (${mid}, true, 'HEALTHY', 0, now(), NULL, NULL)
@@ -698,6 +702,8 @@ export async function reportRouteOutcome(
       return
     }
 
+    // The next request must see the new state, and the next success must be written.
+    after = () => catalog.clear()
     const cooldownMs = retryAfterSec ? retryAfterSec * 1000 : COOLDOWN_MS
     const cooldownIntervalSeconds = Math.ceil(cooldownMs / 1000)
 
@@ -758,5 +764,7 @@ export async function reportRouteOutcome(
     `).catch(() => {})
   } catch (err) {
     console.error("[routing] failed to report outcome:", err)
+  } finally {
+    after()
   }
 }

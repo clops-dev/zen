@@ -1,3 +1,4 @@
+import { catalog, owners } from "../lib/memo"
 import { Hono } from "hono"
 import { z } from "zod"
 import { normalizeEmail } from "../lib/email"
@@ -35,6 +36,13 @@ import { topUpUrl } from "../lib/api-error"
 
 adminApi.use("*", requireAdmin())
 adminApi.use("*", csrfProtection())
+// What an administrator changes is used by the next chat, not seconds later.
+adminApi.use("*", async (c, next) => {
+  await next()
+  if (c.req.method === "GET") return
+  catalog.clear()
+  owners.clear()
+})
 
 adminApi.get("/credit-packages", (c) => c.json({ packages: CREDIT_PACKAGES, dt_per_usd: DT_PER_USD }))
 
@@ -686,7 +694,7 @@ const providerCreateSchema = z.object({
   priority: z.coerce.number().int().min(0).max(100).default(50),
   weight: z.coerce.number().min(0).max(100).default(1),
   cost_multiplier: z.coerce.number().min(0).max(100).default(1),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
 })
 
 adminApi.post("/providers", async (c) => {
@@ -1675,9 +1683,9 @@ const comboCreateSchema = z.object({
     "priority", "weighted", "round-robin", "cost-optimized",
     "latency-optimized", "fallback", "health",
   ]).default("fallback"),
-  routing_config: z.record(z.any()).default({}),
+  routing_config: z.record(z.string(), z.any()).default({}),
   fallback_chain: z.array(z.string().uuid()).default([]),
-  defaults: z.record(z.any()).default({}),
+  defaults: z.record(z.string(), z.any()).default({}),
   rate_limit_rpm: z.coerce.number().int().min(0).default(60),
   monthly_token_cap: z.coerce.number().int().min(0).default(0),
   monthly_cost_cap_usd: z.coerce.number().min(0).default(0),

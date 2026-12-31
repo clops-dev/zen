@@ -1,5 +1,6 @@
 import postgres from "postgres"
 import { env } from "./env"
+import { catalog, owners } from "./memo"
 
 /** PostgreSQL / Neon connection pool.
  *
@@ -8,9 +9,10 @@ import { env } from "./env"
  *   per-connection CPU and the gateway's request rate is low enough that 10
  *   connections comfortably handle it. Higher values cause Neon to throttle
  *   us with "too many connections" when a burst arrives.
- * - `idle_timeout: 30` — close idle connections after 30 s. Neon pooler
- *   aggressively recycles backend connections; holding them open longer
- *   just yields more stale-connection errors on the next acquire.
+ * - `idle_timeout: 300` — keep a quiet connection for 5 minutes. Opening one
+ *   costs five or more trips to the database, which the first customer after a
+ *   short pause would wait for. `withDbResilience` retries when the server
+ *   closed it first.
  * - `max_lifetime: 60 * 30` (30 min) — hard upper bound on a single pooled
  *   connection. Neon closes server-side connections after its own idle /
  *   lifetime limit (often 5–15 min) without telling the client; this
@@ -24,22 +26,29 @@ import { env } from "./env"
  * - `keepalive: true` — enable TCP keepalive on each pooled socket. Stops
  *   intermediate load balancers (AWS NLB, Cloudflare) from silently
  *   dropping what they think is a dead connection.
- * - `prepare: false` — required when talking to Neon's pooler (the pgbouncer
- *   front-door does not support the extended query protocol's prepared
- *   statement names).
+ * - `prepare` — without it every query with a parameter takes two trips, one to
+ *   describe it and one to run it. Off for a pooler, which may hand each query
+ *   to another server connection. `DB_PREPARE=true` turns it on for a pooler
+ *   that keeps prepared statements, such as Neon's (PgBouncer 1.22 or newer).
  * - `onnotice: () => {}` — Postgres NOTICE/RAISE messages would otherwise
  *   spam the logs during normal boot (migration 014 etc).
  * - `transform: { undefined: null }` — postgres-js maps JS `undefined` to a
  *   NULL by default, but only when this transform is enabled. Required for
  *   safe `UPDATE ... SET col = ${maybeUndefined}` patterns.
  */
+export function canPrepare(address: string, choice = process.env.DB_PREPARE): boolean {
+  if (choice === "true" || choice === "false") return choice === "true"
+  const url = new URL(address)
+  return !url.hostname.includes("pooler") && url.port !== "6543"
+}
+
 const defaultSql = postgres(env.DATABASE_URL, {
   max: 10,
-  idle_timeout: 30,
+  idle_timeout: 300,
   max_lifetime: 60 * 30,
   connect_timeout: 10,
   keep_alive: 30,
-  prepare: false,
+  prepare: canPrepare(env.DATABASE_URL),
   onnotice: () => {},
   transform: { undefined: null },
 })
@@ -47,6 +56,9 @@ const defaultSql = postgres(env.DATABASE_URL, {
 let activeSql = defaultSql
 
 export function setSql(newSql: typeof defaultSql) {
+  // What another database answered is worth nothing here.
+  catalog.clear()
+  owners.clear()
   activeSql = newSql
 }
 

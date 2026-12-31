@@ -9,6 +9,7 @@ import { bootstrapConfiguredAdmin } from "./lib/admin-bootstrap"
 import { revokeAllUserSessions } from "./lib/session"
 import { invalidateActiveUserCache } from "./lib/active-user"
 import { startReservationRecovery } from "./lib/reservations"
+import { startRetention } from "./lib/retention"
 
 /** Format any thrown value into a useful single-line string. Used by
  * boot-time bootstrap handlers so we never log "[stage] failed:
@@ -176,7 +177,7 @@ process.on("uncaughtException", (err) => {
   process.exit(1)
 })
 
-console.log(`zen-gateway listening on :${env.PORT}`)
+console.log(`nezcode-gateway listening on :${env.PORT}`)
 
 // Bun's idleTimeout is in SECONDS (default: 10s). We must set it explicitly
 // so the socket-level timeout always sits above the app-level idle abort window
@@ -263,7 +264,7 @@ for (let attempt = 0; attempt < 5; attempt++) {
       fetch: app.fetch,
       idleTimeout: bunIdleTimeoutSeconds,
     })
-    log.info(`zen-gateway listening on :${currentPort}`)
+    log.info(`nezcode-gateway listening on :${currentPort}`)
     break
   } catch (err: any) {
     if (err?.code === "EADDRINUSE" || /in use/i.test(err?.message ?? "")) {
@@ -279,6 +280,7 @@ if (appServer) {
   installShutdown(appServer)
   // Bills or releases what a crashed or restarted gateway left open.
   startReservationRecovery()
+  startRetention()
 }
 
 

@@ -45,19 +45,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reservations", () => {
   const expire = (user: SeedUser) =>
     db.sql`UPDATE credit_reservations SET expires_at = now() - interval '1 second' WHERE user_id = ${user.id} AND status = 'active'`
 
-  /** Let `begin` fail `times` times, before or after the commit. */
+  /** Let the settlement fail `times` times, before or after its commit. */
   function failing(times: number, when: "before" | "after") {
     const state = { left: times }
     setSql(new Proxy(db.sql, {
-      get(object: any, prop) {
-        if (prop !== "begin") return object[prop]
-        return async (run: any) => {
+      apply(run: any, _self, args) {
+        if (!args[0]?.raw || !args[0].join("").includes("settle_credits")) return run(...args)
+        return (async () => {
           const error = Object.assign(new Error("connection reset"), { code: "ECONNRESET" })
           if (state.left > 0 && when === "before") { state.left--; throw error }
-          const result = await object.begin(run)
+          const result = await run(...args)
           if (state.left > 0) { state.left--; throw error }
           return result
-        }
+        })()
       },
     }) as any)
     return state

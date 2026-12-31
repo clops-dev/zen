@@ -85,52 +85,25 @@ async function active(tx: any, userId: string, except: string | null): Promise<n
 
 const round = (dt: number) => Number(dt.toFixed(4))
 
-/** Bill one reservation inside `tx`. The caller has locked `user_credits`. */
-async function charge(tx: any, row: { id: string; user_id: string; request_id: string | null }, balance: number, outcome: Outcome) {
+/** Bill one reservation, in one statement and so in one transaction. The rules
+ * are in `settle_credits` (migration 040). */
+async function charge(db: any, id: string, userId: string, outcome: Outcome): Promise<{ status: string; charged: number }> {
   const due = usdToDt(outcome.costUsd)
-  // Money held for the user's other requests is not available to this one.
-  const available = Math.max(0, round(balance - await active(tx, row.user_id, row.id)))
-  const amount = Math.min(due, available)
-  const [request] = await tx`
-    INSERT INTO ai_requests (
-      user_id, ip, model_label, prompt_hash, input_tokens, output_tokens, cached_tokens,
-      cost_usd, latency_ms, status, reject_reason, request_id, usage_estimated
-    ) VALUES (
-      ${row.user_id}, ${outcome.ip ?? null}, ${outcome.modelLabel}, ${outcome.promptHash ?? null},
-      ${outcome.inputTokens}, ${outcome.outputTokens}, ${outcome.cachedTokens ?? 0}, ${outcome.costUsd}, ${outcome.latencyMs ?? null},
-      ${outcome.status}, ${outcome.rejectReason ?? null}, ${row.request_id}, ${outcome.estimated}
-    ) RETURNING id
+  const [row] = await db`
+    SELECT state, charged, shortfall FROM settle_credits(
+      ${id}::uuid, ${userId}::uuid, ${due}::numeric, ${monthStart()}::date,
+      ${outcome.modelLabel}::text, ${outcome.inputTokens}::int, ${outcome.outputTokens}::int, ${outcome.cachedTokens ?? 0}::int, ${outcome.costUsd}::numeric,
+      ${outcome.status}::text, ${outcome.rejectReason ?? null}::text, ${outcome.latencyMs ?? null}::int, ${outcome.promptHash ?? null}::text,
+      ${outcome.ip ?? null}::text, ${outcome.estimated}::boolean
+    )
   `
-  if (amount > 0) {
-    await tx`UPDATE user_credits SET balance_dt = balance_dt - ${amount}, updated_at = now() WHERE user_id = ${row.user_id}`
-    await tx`
-      INSERT INTO credit_transactions (user_id, amount_dt, type, status, request_id)
-      VALUES (${row.user_id}, ${-amount}, 'usage', 'completed', ${request.id})
-    `
-  }
-  await tx`
-    INSERT INTO monthly_usage (user_id, month, total_input_tokens, total_output_tokens, total_cached_tokens, total_cost_usd, request_count)
-    VALUES (${row.user_id}, ${monthStart()}, ${outcome.inputTokens}, ${outcome.outputTokens}, ${outcome.cachedTokens ?? 0}, ${outcome.costUsd}, 1)
-    ON CONFLICT (user_id, month) DO UPDATE SET
-      total_input_tokens = monthly_usage.total_input_tokens + EXCLUDED.total_input_tokens,
-      total_output_tokens = monthly_usage.total_output_tokens + EXCLUDED.total_output_tokens,
-      total_cached_tokens = monthly_usage.total_cached_tokens + EXCLUDED.total_cached_tokens,
-      total_cost_usd = monthly_usage.total_cost_usd + EXCLUDED.total_cost_usd,
-      request_count = monthly_usage.request_count + 1
-  `
-  const shortfall = round(due - amount)
-  await tx`
-    UPDATE credit_reservations SET status = 'settled', closed_at = now(), final_dt = ${amount}, shortfall_dt = ${shortfall},
-      model_label = ${outcome.modelLabel}, input_tokens = ${outcome.inputTokens}, output_tokens = ${outcome.outputTokens},
-      cost_usd = ${outcome.costUsd}, ai_request_id = ${request.id}
-    WHERE id = ${row.id}
-  `
-  if (shortfall > 0) {
+  const charged = Number(row.charged)
+  if (Number(row.shortfall) > 0) {
     log.warn("credit reservation did not cover the final cost", {
-      reservation_id: row.id, user_id: row.user_id, due_dt: due, charged_dt: amount, shortfall_dt: shortfall,
+      reservation_id: id, user_id: userId, due_dt: due, charged_dt: charged, shortfall_dt: Number(row.shortfall),
     })
   }
-  return amount
+  return { status: String(row.state), charged }
 }
 
 /** The money side of one customer request, across its fallback attempts. */
@@ -160,6 +133,15 @@ export class Reservation {
     const least = Math.min(wanted, MIN_USEFUL_OUTPUT)
     // Fixed before the first attempt, so a retry after a lost answer reuses it.
     const id = (this.id ??= crypto.randomUUID())
+    // Almost always the balance pays for the whole answer: one trip is enough.
+    const full = usdToDt(costOf(target, { inputTokens: input, outputTokens: wanted }))
+    const [quick] = await withDbResilience(() => sql`
+      SELECT hold_credits(${id}::uuid, ${this.userId}::uuid, ${this.requestId}::text, ${target.label}::text, ${full}::numeric, ${leaseMs()}::bigint) AS ok
+    `)
+    if (quick?.ok) {
+      this.keepAlive()
+      return { ok: true, maxOutputTokens: wanted }
+    }
     const result = await withDbResilience(() => sql.begin(async (tx): Promise<HoldResult> => {
       const [credits] = await tx`SELECT balance_dt FROM user_credits WHERE user_id = ${this.userId} FOR UPDATE`
       const balance = Number(credits?.balance_dt ?? 0)
@@ -232,14 +214,7 @@ export class Reservation {
 
   private async trySettle(outcome: Outcome): Promise<boolean> {
     try {
-      const status = await sql.begin(async (tx) => {
-        const [credits] = await tx`SELECT balance_dt FROM user_credits WHERE user_id = ${this.userId} FOR UPDATE`
-        const [row] = await tx`SELECT id, user_id, request_id, status FROM credit_reservations WHERE id = ${this.id} FOR UPDATE`
-        // Settled already: our own commit whose answer was lost, or recovery.
-        if (!row || (row.status !== "active" && row.status !== "expired")) return row?.status ?? "missing"
-        await charge(tx, row as any, Number(credits?.balance_dt ?? 0), outcome)
-        return "done"
-      })
+      const { status } = await charge(sql, this.id!, this.userId, outcome)
       if (status !== "done") log.warn("credit reservation was already closed", { reservation_id: this.id, status })
       this.stop()
       return true
@@ -273,7 +248,7 @@ export async function recoverReservations(): Promise<{ settled: number; expired:
   `
   for (const { id, user_id } of rows) {
     const result = await sql.begin(async (tx) => {
-      const [credits] = await tx`SELECT balance_dt FROM user_credits WHERE user_id = ${user_id} FOR UPDATE`
+      await tx`SELECT 1 FROM user_credits WHERE user_id = ${user_id} FOR UPDATE`
       const [row] = await tx`
         SELECT * FROM credit_reservations WHERE id = ${id} AND status = 'active' AND expires_at < now() FOR UPDATE
       `
@@ -282,7 +257,7 @@ export async function recoverReservations(): Promise<{ settled: number; expired:
         await tx`UPDATE credit_reservations SET status = 'expired', closed_at = now(), final_dt = 0 WHERE id = ${id}`
         return { kind: "expired" as const, charged: 0, request: row.request_id }
       }
-      const charged = await charge(tx, row as any, Number(credits?.balance_dt ?? 0), {
+      const { charged } = await charge(tx, id, user_id, {
         modelLabel: row.model_label, inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens), cachedTokens: Number(row.cached_tokens ?? 0),
         costUsd: Number(row.cost_usd), estimated: true, status: "failure", rejectReason: "gateway_restarted_before_settlement",
       })

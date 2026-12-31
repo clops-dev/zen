@@ -33,9 +33,12 @@ Two files, on the server only, readable by their owner only, never in git.
 | `ABUSE_SALT` | Hashes the addresses kept against abuse. Any long random text. | no |
 | `ADMIN_MFA_REQUIRED` | Second factor for the admin panel. Default `true`, keep it | no |
 | `HIBP_ENABLED`, `MIN_PASSWORD_LENGTH` | Check of leaked passwords, and shortest password | no |
-| `GATEWAY_RATE_LIMIT_RPM`, `_FREE`, `_PRO`, `_ADMIN`, `GATEWAY_RATE_LIMIT_IP_RPM` | Requests per minute | no |
+| `GATEWAY_RATE_LIMIT_RPM`, `_FREE`, `_PRO`, `_ADMIN`, `GATEWAY_RATE_LIMIT_IP_RPM` | Requests per minute. Default 600 per customer, and no limit per address | no |
+| `DB_PREPARE` | `true` halves the trips to the database behind a pooler that keeps prepared statements (Neon does). Direct addresses already do it. Set it back to `false` if the logs say `prepared statement does not exist` | no, recommended with Neon |
+| `ROUTE_CACHE_MS` | How long models, routes and owners of keys stay in memory. Default 5000 | no |
+| `RETENTION_DAYS` | Deletes requests, audit logs and closed credit holds older than this. Not set: nothing is deleted. Payments and credits are always kept | no |
 | `RATE_LIMIT_BACKEND` | `memory` for one server. `postgres` when several share the database | no |
-| `MAX_CONCURRENT_STREAMS_PER_USER` | Answers at the same time for one customer | no |
+| `MAX_CONCURRENT_STREAMS_PER_USER` | Answers at the same time for one customer. Default 32 | no |
 | `MAX_CHAT_BODY_BYTES` | Largest chat request. Default 25 MB. `Caddyfile` stops at 30 MB | no |
 | `REQUEST_DEADLINE_MS` | Limit of an answer without streaming. Default 60000 | no |
 | `UPSTREAM_FIRST_TOKEN_TIMEOUT_MS` | Wait for the first word of a stream. Default 180000 | no |

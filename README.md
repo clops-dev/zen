@@ -46,7 +46,7 @@ bun run start
 First boot output should look like:
 ```
 [migrate] applied migrations in order
-zen-gateway listening on :8787
+nezcode-gateway listening on :8787
 ```
 
 ## 4. Log in and add a provider
@@ -470,7 +470,7 @@ Log format (structured JSON, one line per event):
   "level": "info",
   "msg": "http_request",
   "env": "production",
-  "service": "zen-gateway",
+  "service": "nezcode-gateway",
   "version": "1.0.0",
   "git_sha": "abc1234",
   "request_id": "a1b2c3d4...",
@@ -507,7 +507,7 @@ Log format (structured JSON, one line per event):
 **`/version`** — Build identity for post-deploy verification:
 ```json
 {
-  "name": "zen-gateway",
+  "name": "nezcode-gateway",
   "version": "1.0.0",
   "git_sha": "abc1234",
   "node_env": "production",

@@ -178,26 +178,13 @@ export async function acquireStreamSlot(
     // Serialize acquisitions for this user across replicas. A transaction-
     // scoped advisory lock closes the former SELECT-count/INSERT race, where
     // a simultaneous burst could have every request observe an empty set.
-    return await withDbResilience(() => sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`
-      await tx`DELETE FROM active_stream_slots WHERE key = ${key} AND expires_at < now()`
-
-      const rows = await tx`
-        SELECT count(*)::int AS cnt FROM active_stream_slots WHERE key = ${key} AND expires_at >= now()
-      `
-      const current = Number(rows[0]?.cnt ?? 0)
-      if (current >= maxConcurrent) return { acquired: false }
-
-      // Keep the safety lease longer than the app's hard stream timeout so a
-      // legitimate long-running stream cannot lose its slot while still open.
-      const leaseMs = env.UPSTREAM_MAX_STREAM_DURATION_MS + 60_000
-      const slotRows = await tx`
-        INSERT INTO active_stream_slots (key, expires_at)
-        VALUES (${key}, now() + (${leaseMs} * interval '1 millisecond'))
-        RETURNING id
-      `
-      return { acquired: true, slotId: String(slotRows[0]?.id) }
-    }))
+    // Keep the safety lease longer than the app's hard stream timeout so a
+    // legitimate long-running stream cannot lose its slot while still open.
+    const leaseMs = env.UPSTREAM_MAX_STREAM_DURATION_MS + 60_000
+    const [row] = await withDbResilience(() => sql`
+      SELECT take_stream_slot(${key}::text, ${maxConcurrent}::int, ${leaseMs}::bigint) AS id
+    `)
+    return row?.id ? { acquired: true, slotId: String(row.id) } : { acquired: false }
   } catch (err) {
     // Safe default: fall back to memory limiter
     return memoryRateLimiter.acquireStreamSlot(key, maxConcurrent)
@@ -254,8 +241,10 @@ export const rateLimit = (
 
   // 1. Check user/API-key limit
   const userDecision = await checkKeyRateLimit(`user:${user.id}`, effectiveUserLimit, windowMs, now)
-  // 2. Check IP limit independently
-  const ipDecision = await checkKeyRateLimit(`ip:${ip}`, effectiveIpLimit, windowMs, now)
+  // 2. Check IP limit independently (0 = no limit by address)
+  const ipDecision = effectiveIpLimit > 0
+    ? await checkKeyRateLimit(`ip:${ip}`, effectiveIpLimit, windowMs, now)
+    : { ...userDecision, allowed: true }
 
   const failedDecision = !userDecision.allowed ? userDecision : !ipDecision.allowed ? ipDecision : null
 

@@ -13,6 +13,7 @@ import { userApi } from "./routes/user-api"
 import { requestId } from "./middleware/request-id"
 import { securityHeaders } from "./middleware/security-headers"
 import { readyz } from "./lib/readiness"
+import { serveAsset, servePage } from "./lib/static"
 import { log } from "./lib/logger"
 import { constantTimeEqual } from "./lib/device-code"
 import { apiError } from "./lib/api-error"
@@ -69,7 +70,7 @@ app.get("/readyz", async (c) => {
 })
 
 app.get("/version", (c) => c.json({
-  name: "zen-gateway",
+  name: "nezcode-gateway",
   version: process.env.VERSION ?? "dev",
   git_sha: process.env.GIT_SHA ?? "unknown",
   node_env: process.env.NODE_ENV ?? "development",
@@ -196,35 +197,13 @@ const spaDir = path.resolve(here, "..", "admin", "dist")
 // ---------------------------------------------------------------------------
 const zencodeSpaDir = path.resolve(here, "..", "zencode", "dist")
 
-function assetContentType(filePath: string): string {
-  const extension = path.extname(filePath).toLowerCase()
-  if (extension === ".js") return "application/javascript; charset=utf-8"
-  if (extension === ".css") return "text/css; charset=utf-8"
-  if (extension === ".json") return "application/json; charset=utf-8"
-  if (extension === ".svg") return "image/svg+xml"
-  if (extension === ".png") return "image/png"
-  if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg"
-  if (extension === ".webp") return "image/webp"
-  if (extension === ".woff") return "font/woff"
-  if (extension === ".woff2") return "font/woff2"
-  return "application/octet-stream"
-}
-
-function serveAsset(filePath: string): Response {
-  return new Response(Bun.file(filePath), { headers: { "content-type": assetContentType(filePath) } })
-}
-
 if (existsSync(zencodeSpaDir) && statSync(zencodeSpaDir).isDirectory()) {
   app.get("/nezcode/assets/*", (c) => {
     const rel = c.req.path.replace(/^\/nezcode\//, "")
-    const filePath = path.join(zencodeSpaDir, rel)
-    if (!filePath.startsWith(zencodeSpaDir)) return c.text("forbidden", 403)
-    return serveAsset(filePath)
+    return serveAsset(zencodeSpaDir, rel, c.req.raw)
   })
 
-  const zencodeIndex = Bun.file(path.join(zencodeSpaDir, "index.html"))
-  const serveZencodeIndex = () =>
-    new Response(zencodeIndex, { headers: { "content-type": "text/html; charset=utf-8" } })
+  const serveZencodeIndex = () => servePage(path.join(zencodeSpaDir, "index.html"))
   app.get("/nezcode", serveZencodeIndex)
   app.get("/nezcode/*", serveZencodeIndex)
 } else {
@@ -246,17 +225,14 @@ if (existsSync(zencodeSpaDir) && statSync(zencodeSpaDir).isDirectory()) {
 if (existsSync(spaDir) && statSync(spaDir).isDirectory()) {
   app.get("/admin2/assets/*", (c) => {
     const rel = c.req.path.replace(/^\/admin2\//, "")
-    const filePath = path.join(spaDir, rel)
-    if (!filePath.startsWith(spaDir)) return c.text("forbidden", 403)
-    return serveAsset(filePath)
+    return serveAsset(spaDir, rel, c.req.raw)
   })
 
   // SPA fallback. Hono's wildcard pattern is `/*` (slash-asterisk), not
   // bare `*` — register the bare `/admin2` and `/admin2/*` (any subpath)
   // so client-side routes (combos/:id, providers/:id, etc.) resolve when
   // navigated directly.
-  const indexHtml = Bun.file(path.join(spaDir, "index.html"))
-  const serveIndex = () => new Response(indexHtml, { headers: { "content-type": "text/html; charset=utf-8" } })
+  const serveIndex = () => servePage(path.join(spaDir, "index.html"))
   app.get("/admin2", serveIndex)
   app.get("/admin2/*", serveIndex)
 } else {
@@ -264,10 +240,10 @@ if (existsSync(spaDir) && statSync(spaDir).isDirectory()) {
     c.html(
       `<!doctype html><meta charset=utf-8>
       <body style="background:#0c0a09;color:#fafaf9;font-family:system-ui;padding:48px">
-      <h1 style="color:#ffb454">zen-gateway admin SPA</h1>
+      <h1 style="color:#ef4444">${NAME} back office</h1>
       <p>Built bundle not found. Run the build once:</p>
       <pre style="background:#1c1917;color:#ffb454;padding:12px;border-radius:6px">cd admin && bun install && bun run build</pre>
-      <p>After that, /admin2 will serve the React SPA. The legacy HTML admin at <a href="/admin" style="color:#ffb454">/admin</a> has been removed.</p>
+      <p>After that, /admin2 will serve the back office.</p>
       </body>`,
       503,
     )

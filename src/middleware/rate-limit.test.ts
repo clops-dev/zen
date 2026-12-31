@@ -280,60 +280,8 @@ describe("Rate Limiting & Attack Defense Tests", () => {
     expect(slots.every(slot => slot.slotId === undefined)).toBe(true)
   })
 
-  test("Postgres stream-slot acquisition is atomic under a simultaneous burst", async () => {
-    const previousBackend = env.RATE_LIMIT_BACKEND
-    env.RATE_LIMIT_BACKEND = "postgres"
-
-    // Model independent requests hitting the count-then-insert race. A small
-    // delay lets all pre-transaction count queries observe the same state.
-    let transactionTail = Promise.resolve()
-    let advisoryLocks = 0
-    const query = async (strings: TemplateStringsArray, ...values: any[]) => {
-      const q = strings.join("?").replace(/\s+/g, " ").trim().toLowerCase()
-      if (q.includes("pg_advisory_xact_lock")) advisoryLocks++
-      if (q.includes("from active_stream_slots") && q.includes("count(*)")) {
-        const key = values[0]
-        const snapshot = streamSlots.filter(s => s.key === key && s.expires_at > new Date()).length
-        await new Promise(resolve => setTimeout(resolve, 2))
-        return [{ cnt: snapshot }]
-      }
-      if (q.includes("insert into active_stream_slots")) {
-        const key = values[0]
-        const row = { id: `slot-${Math.random()}`, key, expires_at: new Date(Date.now() + 300_000) }
-        streamSlots.push(row)
-        return [{ id: row.id }]
-      }
-      if (q.includes("delete from active_stream_slots") && q.includes("expires_at < now()")) {
-        streamSlots = streamSlots.filter(s => s.expires_at > new Date())
-      }
-      return []
-    }
-    const mockSql: any = Object.assign(query, {
-      begin: async (fn: (tx: typeof mockSql) => Promise<unknown>) => {
-        let release!: () => void
-        const previous = transactionTail
-        transactionTail = new Promise<void>(resolve => { release = resolve })
-        await previous
-        try {
-          return await fn(mockSql)
-        } finally {
-          release()
-        }
-      },
-    })
-    setSql(mockSql)
-
-    try {
-      const decisions = await Promise.all(
-        Array.from({ length: 20 }, () => acquireStreamSlot("burst-user", 1)),
-      )
-      expect(decisions.filter(result => result.acquired)).toHaveLength(1)
-      expect(streamSlots.filter(slot => slot.key === "user:burst-user")).toHaveLength(1)
-      expect(advisoryLocks).toBe(20)
-    } finally {
-      env.RATE_LIMIT_BACKEND = previousBackend
-    }
-  })
+  // "Postgres stream-slot acquisition is atomic under a simultaneous burst" runs
+  // against a real PostgreSQL in test/gateway/speed.test.ts.
 
   test("tier-aware limits allow a paid CLI burst below its configured threshold", async () => {
     const previous = {

@@ -1,8 +1,13 @@
 import { sql, withDbResilience } from "./db"
 import type { ComplexityTier } from "./db"
-import { getBalance, MIN_REQUEST_USD } from "./credits"
+import { DT_PER_USD, MIN_REQUEST_USD } from "./credits"
 
 export interface QuotaStatus {
+  /** The account may be used and, when a key was given, the key is not revoked. */
+  active: boolean
+  role: "user" | "admin"
+  /** The account must confirm its email before it may use a model. */
+  unverified: boolean
   allowed: boolean
   reason?: string
   remainingUsd: number
@@ -17,16 +22,30 @@ export function monthStart(): Date {
 }
 
 /**
- * Check if a user has sufficient credits to perform an AI request.
+ * Everything that decides whether a user may make an AI request, read from the
+ * database in one trip: the account, the key and the credits. Never cached.
  * Subscriptions have been removed — access depends ONLY on available credit balance.
  */
-export async function checkQuota(userId: string, estimatedCostUsd = MIN_REQUEST_USD): Promise<QuotaStatus> {
-  const userRows = await withDbResilience(() => sql`
-    SELECT credits_frozen, credits_freeze_reason FROM users WHERE id = ${userId} LIMIT 1
+export async function checkQuota(userId: string, estimatedCostUsd = MIN_REQUEST_USD, keyId?: string): Promise<QuotaStatus> {
+  const [row] = await withDbResilience(() => sql`
+    SELECT u.credits_frozen, u.role, COALESCE(u.status, 'active') AS status,
+      u.verification_required AND NOT u.email_verified AS unverified,
+      (SELECT revoked FROM api_keys WHERE id = ${keyId ?? null}::uuid) AS revoked,
+      COALESCE(c.balance_dt, 0) AS balance_dt
+    FROM users u LEFT JOIN user_credits c ON c.user_id = u.id
+    WHERE u.id = ${userId}
   `)
+  const state = String(row?.status ?? "active").toLowerCase()
+  const account = {
+    // A key that is gone gives NULL, which is not `false`.
+    active: row !== undefined && state !== "deleted" && state !== "suspended" && (!keyId || row.revoked === false),
+    role: row?.role === "admin" ? "admin" as const : "user" as const,
+    unverified: Boolean(row?.unverified),
+  }
 
-  if (userRows[0]?.credits_frozen) {
+  if (row?.credits_frozen) {
     return {
+      ...account,
       allowed: false,
       reason: "credits_frozen",
       remainingUsd: 0,
@@ -34,11 +53,11 @@ export async function checkQuota(userId: string, estimatedCostUsd = MIN_REQUEST_
     }
   }
 
-  const balance = await getBalance(userId)
-  const remainingUsd = balance.balance_usd_value
+  const remainingUsd = Number((Number(row?.balance_dt ?? 0) / DT_PER_USD).toFixed(4))
 
   if (remainingUsd <= 0 || remainingUsd < estimatedCostUsd) {
     return {
+      ...account,
       allowed: false,
       reason: "insufficient_credits",
       remainingUsd,
@@ -47,6 +66,7 @@ export async function checkQuota(userId: string, estimatedCostUsd = MIN_REQUEST_
   }
 
   return {
+    ...account,
     allowed: true,
     remainingUsd,
     maxComplexityTier: "complex",
