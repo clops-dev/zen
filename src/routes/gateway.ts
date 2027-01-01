@@ -59,6 +59,8 @@ const chatCompletionsSchema = z.object({
   temperature: z.number().optional(),
   tools: z.array(z.any()).optional(),
   tool_choice: z.any().optional(),
+  // A wish: a model that cannot think, or a level that nobody knows, is no reason to refuse.
+  reasoning_effort: z.string().max(20).nullish().catch(undefined),
 })
 
 // P3.10: Configurable fallback attempts per request before failing (default: 4)
@@ -331,6 +333,7 @@ gateway.get("/models", requireApiKey(), async (c) => {
         context_window: model.contextWindow,
         max_output_tokens: model.maxOutputTokens,
         supports_vision: model.supportsVision,
+        supports_reasoning: model.supportsReasoning,
       })),
       // Customers see the aliases they can call, not the models behind them.
       ...(c.var.apiUser.role === "admin" ? rows : []).map((r: any) => ({
@@ -749,7 +752,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
         }
 
         try {
-          const result = await callNonStreaming(target, messages as any, allowed.maxOutputTokens, temperature, tools, tool_choice, remainingMs)
+          const result = await callNonStreaming(target, messages as any, allowed.maxOutputTokens, temperature, tools, tool_choice, remainingMs, parsed.data.reasoning_effort ?? undefined)
           const latencyMs = Date.now() - started
           const usage = usageOf(result, result.content + (result.toolCalls ?? []).map((call) => call.function.name + call.function.arguments).join(""))
           const cost = costOf(target, usage)
@@ -803,7 +806,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
             model: shown(target),
             choices: [{
               index: 0,
-              message: { role: "assistant", content: result.content, ...(result.toolCalls?.length ? { tool_calls: result.toolCalls } : {}) },
+              message: { role: "assistant", content: result.content, ...(result.reasoning ? { reasoning_content: result.reasoning } : {}), ...(result.toolCalls?.length ? { tool_calls: result.toolCalls } : {}) },
               finish_reason: result.finishReason ?? (result.toolCalls?.length ? "tool_calls" : "stop"),
             }],
             usage: {
@@ -811,6 +814,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
               completion_tokens: result.outputTokens,
               total_tokens: result.inputTokens + result.outputTokens,
               prompt_tokens_details: { cached_tokens: result.cachedTokens },
+              completion_tokens_details: { reasoning_tokens: result.reasoningTokens ?? 0 },
             },
           })
         } catch (err) {
@@ -894,6 +898,7 @@ async function complete(c: Context, held: Held): Promise<Response> {
 
       const { response, started: streamStarted, done, progress } = callStreaming(
         target, messages as any, allowed.maxOutputTokens, temperature, shown(target), tools, tool_choice, remainingMs,
+        parsed.data.reasoning_effort ?? undefined,
       )
       let startResult: StreamStartResult
       try {

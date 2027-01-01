@@ -97,6 +97,14 @@ export function chatCompletionsBodyToResponses(body: Record<string, unknown>): R
     out.max_output_tokens = 16
   }
   delete out.max_tokens
+  if (typeof out.reasoning_effort === "string") out.reasoning = { effort: out.reasoning_effort }
+  delete out.reasoning_effort
+  // Responses has its own form for thoughts.
+  if (Array.isArray(out.input)) out.input = out.input.map((item: any) => {
+    if (!item || typeof item !== "object" || !("reasoning_content" in item)) return item
+    const { reasoning_content: _thought, ...rest } = item
+    return rest
+  })
 
   // Flatten tools for Responses API: { type: "function", function: { name, description, parameters } } -> { type: "function", name, description, parameters }
   if (Array.isArray(out.tools)) {
@@ -158,6 +166,10 @@ export interface CallResult {
   outputTokens: number
   /** The part of inputTokens that the provider served from its prompt cache. */
   cachedTokens: number
+  /** The part of outputTokens that the model spent on thinking. */
+  reasoningTokens?: number
+  /** What it thought, when the provider shows it. */
+  reasoning?: string
   finishReason?: string
 }
 
@@ -185,6 +197,22 @@ export interface StreamStartResult {
 }
 
 const ANTHROPIC_CACHE_CONTROL = { type: "ephemeral" as const }
+
+const EFFORTS = ["minimal", "low", "medium", "high", "xhigh"]
+
+/** How much a model should think. Anthropic needs its signed thoughts back, which this format cannot carry. */
+function thinking(target: RouteTarget, effort: string | undefined) {
+  if (!target.supportsReasoning || target.providerType === "anthropic-compatible" || !effort || !EFFORTS.includes(effort)) return {}
+  return { providerOptions: { openaiCompatible: { reasoningEffort: effort } } }
+}
+const keepsThinking = (target: RouteTarget) => target.supportsReasoning === true && target.providerType !== "anthropic-compatible"
+
+/** The request body without everything that belongs to thinking. */
+function withoutThinking(text: string): string {
+  const { reasoning_effort: _effort, ...body } = JSON.parse(text)
+  if (Array.isArray(body.messages)) body.messages = body.messages.map(({ reasoning_content: _thought, ...message }: any) => message)
+  return JSON.stringify(body)
+}
 
 /** Map AI SDK finish reasons to OpenAI wire-format finish_reason values. */
 function toOpenAIFinishReason(sdkFinishReason: string | undefined, hasToolCalls: boolean): string {
@@ -521,6 +549,7 @@ async function normalizeResponsesApiResponse(res: Response): Promise<Response> {
             prompt_tokens: json.usage?.input_tokens ?? 0,
             prompt_tokens_details: { cached_tokens: json.usage?.input_tokens_details?.cached_tokens ?? 0 },
             completion_tokens: json.usage?.output_tokens ?? 0,
+            completion_tokens_details: { reasoning_tokens: json.usage?.output_tokens_details?.reasoning_tokens ?? 0 },
             total_tokens: json.usage?.total_tokens ?? 0,
           },
         }
@@ -576,6 +605,7 @@ function transformResponsesSseToChatCompletionsSse(res: Response): Response {
     return {
       prompt_tokens: usage?.input_tokens ?? 0,
       completion_tokens: usage?.output_tokens ?? 0,
+      completion_tokens_details: { reasoning_tokens: usage?.output_tokens_details?.reasoning_tokens ?? 0 },
       total_tokens: usage?.total_tokens ?? 0,
       prompt_tokens_details: { cached_tokens: usage?.input_tokens_details?.cached_tokens ?? 0 },
     }
@@ -885,6 +915,14 @@ function makeToolCallNormalizingFetch(customFetch: (input: any, init?: any) => P
         const body = JSON.parse(init.body)
         delete body.stream_options
         init = { ...init, body: JSON.stringify(body) }
+        res = await customFetch(input, init)
+      }
+    }
+
+    // The same for hosts that do not know the level of thinking or the thoughts.
+    if ((res.status === 400 || res.status === 422) && typeof init?.body === "string" && /"reasoning_(effort|content)"/.test(init.body)) {
+      if (/reasoning|thinking/i.test(await res.clone().text())) {
+        init = { ...init, body: withoutThinking(init.body) }
         res = await customFetch(input, init)
       }
     }
@@ -1522,12 +1560,13 @@ export async function callNonStreaming(
   tools?: any[],
   toolChoice?: any,
   deadlineMs?: number,
+  effort?: string,
 ): Promise<CallResult> {
   const adapted = adaptRequestForCapabilities(
     messages, tools, toolChoice,
     target.supportsTools, target.supportsVision,
   )
-  const { system, nonSystemMessages } = normalizeMessages(adapted.messages as any)
+  const { system, nonSystemMessages } = normalizeMessages(adapted.messages as any, keepsThinking(target))
   const cached = applyPromptCaching(target, system, nonSystemMessages)
   const timeoutMs = deadlineMs == null
     ? env.UPSTREAM_TIMEOUT_MS_NON_STREAMING
@@ -1540,6 +1579,7 @@ export async function callNonStreaming(
       ...(cached.system ? { system: cached.system } : {}),
       messages: cached.messages,
       maxOutputTokens,
+      ...thinking(target, effort),
       temperature,
       tools: mapTools(adapted.tools),
       toolChoice: mapToolChoice(adapted.toolChoice),
@@ -1556,6 +1596,8 @@ export async function callNonStreaming(
       inputTokens: result.usage.inputTokens ?? 0,
       outputTokens: result.usage.outputTokens ?? 0,
       cachedTokens: result.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+      reasoningTokens: result.usage.outputTokenDetails?.reasoningTokens ?? 0,
+      reasoning: result.reasoningText,
       finishReason: toOpenAIFinishReason(result.finishReason, !!(result.toolCalls?.length)),
     }
   } catch (err) {
@@ -1607,12 +1649,13 @@ export function callStreaming(
   tools?: any[],
   toolChoice?: any,
   deadlineMs?: number,
+  effort?: string,
 ): { response: Response; started: Promise<StreamStartResult>; done: Promise<CallResult>; progress: () => StreamProgress } {
   const adapted = adaptRequestForCapabilities(
     messages, tools, toolChoice,
     target.supportsTools, target.supportsVision,
   )
-  const { system, nonSystemMessages } = normalizeMessages(adapted.messages as any)
+  const { system, nonSystemMessages } = normalizeMessages(adapted.messages as any, keepsThinking(target))
   const cached = applyPromptCaching(target, system, nonSystemMessages)
   const capToDeadline = (ms: number) => deadlineMs == null ? ms : Math.max(1, Math.min(ms, deadlineMs))
   const connectMs = capToDeadline(env.UPSTREAM_CONNECT_TIMEOUT_MS)
@@ -1640,6 +1683,7 @@ export function callStreaming(
     ...(cached.system ? { system: cached.system } : {}),
     messages: cached.messages,
     maxOutputTokens,
+    ...thinking(target, effort),
     temperature,
     tools: mapTools(adapted.tools),
     toolChoice: mapToolChoice(adapted.toolChoice),
@@ -1731,7 +1775,7 @@ export function callStreaming(
   let fullContent = ""
   let gotAnyContent = false
   let extraOutput = "" // reasoning and tool calls, billed like text
-  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedTokens: 0 }
+  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedTokens: 0, reasoningTokens: 0 }
   let cancelled = false
   let toolIndex = 0 // clients tell parallel tool calls apart by this index
   let gotToolCalls = false  // track if any tool-call chunks were sent
@@ -1972,6 +2016,7 @@ const stream = new ReadableStream({
               outputTokens: chunk.usage.outputTokens ?? 0,
               totalTokens: chunk.usage.totalTokens ?? 0,
               cachedTokens: chunk.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+              reasoningTokens: chunk.usage.outputTokenDetails?.reasoningTokens ?? 0,
             }
             sdkFinishReason = chunk.finishReason
             complete = chunk.rawFinishReason != null
@@ -2012,6 +2057,7 @@ const stream = new ReadableStream({
             completion_tokens: usage.outputTokens ?? 0,
             total_tokens: usage.totalTokens ?? 0,
             prompt_tokens_details: { cached_tokens: usage.cachedTokens },
+            completion_tokens_details: { reasoning_tokens: usage.reasoningTokens },
           },
         }
         succeeded = true

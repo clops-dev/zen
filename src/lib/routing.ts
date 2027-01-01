@@ -67,6 +67,8 @@ export interface RouteTarget {
   supportsTools: boolean
   supportsVision: boolean
   supportsJsonMode: boolean
+  /** The model can think before it answers, so it may be told how much. */
+  supportsReasoning?: boolean
   providerType: "openai-compatible" | "anthropic-compatible" | "custom"
   qualityScore?: number | null
   tokenizer?: string | null
@@ -90,6 +92,7 @@ interface Candidate {
   supports_tools: boolean
   supports_vision: boolean
   supports_json_mode: boolean
+  supports_reasoning?: boolean
   weight: number
   provider_type: "openai-compatible" | "anthropic-compatible" | "custom"
   quality_score?: number | null
@@ -186,7 +189,7 @@ async function getTierCandidates(tier: ComplexityTier): Promise<Candidate[]> {
       m.input_cache_read_price_per_1m, m.input_cache_write_price_per_1m, m.request_price_flat,
       m.context_window,
       m.supports_tools, m.supports_vision, m.supports_json_mode,
-      m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
+      m.supports_reasoning, m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
       p.provider_type,
       tr.weight::float8 AS weight,
       p.healthy, p.health_state, p.last_failure_at, p.cooldown_until,
@@ -228,7 +231,7 @@ async function getAnyCandidate(): Promise<Candidate[]> {
       m.input_cache_read_price_per_1m, m.input_cache_write_price_per_1m, m.request_price_flat,
       m.context_window,
       m.supports_tools, m.supports_vision, m.supports_json_mode,
-      m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
+      m.supports_reasoning, m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
       p.provider_type,
       1::float8 AS weight,
       p.healthy, p.health_state, p.last_failure_at, p.cooldown_until,
@@ -292,12 +295,13 @@ export interface OfferedModel {
   contextWindow: number | null
   maxOutputTokens: number | null
   supportsVision: boolean
+  supportsReasoning: boolean
 }
 
 /** What paying customers may choose. Always read from the database: it decides about access. */
 export async function offeredModels(id?: string): Promise<OfferedModel[]> {
   const rows = await withDbResilience(() => sql<any[]>`
-    SELECT m.id, m.model_id, m.label, m.context_window, m.supports_vision,
+    SELECT m.id, m.model_id, m.label, m.context_window, m.supports_vision, m.supports_reasoning,
       COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens
     FROM models m JOIN providers p ON p.id = m.provider_id
     WHERE m.customer_visible = true AND m.enabled = true AND p.enabled = true AND m.supports_tools = true
@@ -311,6 +315,7 @@ export async function offeredModels(id?: string): Promise<OfferedModel[]> {
     contextWindow: row.context_window,
     maxOutputTokens: row.max_output_tokens,
     supportsVision: row.supports_vision,
+    supportsReasoning: row.supports_reasoning,
   }))
 }
 
@@ -344,6 +349,7 @@ function toTarget(c: Candidate): RouteTarget {
     supportsTools: c.supports_tools,
     supportsVision: c.supports_vision,
     supportsJsonMode: c.supports_json_mode,
+    supportsReasoning: c.supports_reasoning === true,
     providerType: c.provider_type,
     qualityScore: c.quality_score != null ? Number(c.quality_score) : null,
     tokenizer: c.tokenizer ?? null,
@@ -387,7 +393,7 @@ export async function findCandidateByModel(modelName: string): Promise<Candidate
       m.input_cache_read_price_per_1m, m.input_cache_write_price_per_1m, m.request_price_flat,
       m.context_window,
       m.supports_tools, m.supports_vision, m.supports_json_mode,
-      m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
+      m.supports_reasoning, m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
       p.provider_type,
       1::float8 AS weight,
       p.healthy, p.health_state, p.last_failure_at, p.cooldown_until,
@@ -441,7 +447,7 @@ export async function findCandidateByRowId(modelRowId: string): Promise<Candidat
       m.input_cache_read_price_per_1m, m.input_cache_write_price_per_1m, m.request_price_flat,
       m.context_window,
       m.supports_tools, m.supports_vision, m.supports_json_mode,
-      m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
+      m.supports_reasoning, m.quality_score, m.tokenizer, COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens,
       p.provider_type,
       1::float8 AS weight,
       p.healthy, p.health_state, p.last_failure_at, p.cooldown_until,

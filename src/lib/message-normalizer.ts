@@ -58,7 +58,7 @@ export function embeddedImage(part: any): { data: string; mediaType: string } | 
  *    "OpenAI tool message must be followed by assistant tool_calls" rule.
  *  - Unknown roles (data, function, anything else the AI SDK doesn't
  *    consume) are passed through only if the AI SDK accepts them. */
-export function normalizeMessages(messages: any[]): { system?: string, nonSystemMessages: ModelMessage[] } {
+export function normalizeMessages(messages: any[], keepThinking = false): { system?: string, nonSystemMessages: ModelMessage[] } {
   const systemMessages = messages.filter((m) => m.role === "system")
   const systemText = systemMessages.map((m) => extractText(m.content)).filter(Boolean).join("\n\n")
 
@@ -91,6 +91,10 @@ export function normalizeMessages(messages: any[]): { system?: string, nonSystem
     if (m.role === "assistant") {
       if (m.tool_calls && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
         const content: any[] = []
+        // A model that thinks goes on from its own thoughts between two tool calls.
+        if (keepThinking && typeof m.reasoning_content === "string" && m.reasoning_content) {
+          content.push({ type: "reasoning", text: m.reasoning_content })
+        }
         const text = extractText(m.content)
         if (text) content.push({ type: "text", text })
         for (const tc of m.tool_calls) {
@@ -111,7 +115,7 @@ export function normalizeMessages(messages: any[]): { system?: string, nonSystem
         }
         // Tool-call-only assistant message (no text) is valid — OpenAI
         // accepts it. We must always return the message in that case.
-        if (content.length === 0) return null
+        if (!content.some((part) => part.type !== "reasoning")) return null
         return { role: "assistant", content } as ModelMessage
       }
 
