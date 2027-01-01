@@ -114,6 +114,7 @@ describe("chatCompletionsBodyToResponses", () => {
       max_output_tokens: 64,
       input: [{ role: "user", content: "hi" }],
       temperature: 0.2,
+      store: false,
     })
     expect(out).not.toHaveProperty("messages")
     expect(out).not.toHaveProperty("max_tokens")

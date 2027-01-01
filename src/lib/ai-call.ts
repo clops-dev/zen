@@ -77,6 +77,34 @@ export function resolveOpenAICompatibleBaseUrl(target: RouteTarget): {
   return { baseUrl, azureKind }
 }
 
+/** One chat message as Responses items: there, a tool call and its result are items of their own. */
+function responsesItems(message: any): any[] {
+  if (!message || typeof message !== "object" || typeof message.role !== "string") return [message]
+  const text = (content: any): string => typeof content === "string" ? content
+    : Array.isArray(content) ? content.map((part: any) => typeof part === "string" ? part : part?.text ?? "").join("")
+    : content == null ? "" : JSON.stringify(content)
+  if (message.role === "tool") return [{ type: "function_call_output", call_id: message.tool_call_id, output: text(message.content) }]
+  if (message.role === "assistant") {
+    const said = text(message.content)
+    return [
+      ...(said ? [{ role: "assistant", content: said }] : []),
+      ...(message.tool_calls ?? []).map((call: any) => ({
+        type: "function_call", call_id: call.id, name: call.function?.name, arguments: call.function?.arguments || "{}",
+      })),
+    ]
+  }
+  if (!Array.isArray(message.content)) return [message]
+  return [{
+    ...message,
+    content: message.content.map((part: any) => {
+      if (part?.type === "text") return { type: "input_text", text: part.text }
+      if (part?.type !== "image_url") return part
+      const image = typeof part.image_url === "string" ? { url: part.image_url } : part.image_url
+      return { type: "input_image", image_url: image?.url, ...(image?.detail ? { detail: image.detail } : {}) }
+    }),
+  }]
+}
+
 /**
  * Translate an OpenAI Chat Completions request body into a Responses API body.
  * Azure Foundry v1 models (e.g. gpt-5.1-codex-mini) reject Chat Completions and
@@ -86,7 +114,9 @@ export function chatCompletionsBodyToResponses(body: Record<string, unknown>): R
   const out: Record<string, unknown> = { ...body }
 
   if (out.messages !== undefined && out.input === undefined) {
-    out.input = out.messages
+    out.input = Array.isArray(out.messages) ? out.messages.flatMap(responsesItems) : out.messages
+    // Responses keeps every conversation at the provider unless it is told not to. Chat Completions does not.
+    if (out.store === undefined) out.store = false
   }
   delete out.messages
 
@@ -99,12 +129,6 @@ export function chatCompletionsBodyToResponses(body: Record<string, unknown>): R
   delete out.max_tokens
   if (typeof out.reasoning_effort === "string") out.reasoning = { effort: out.reasoning_effort }
   delete out.reasoning_effort
-  // Responses has its own form for thoughts.
-  if (Array.isArray(out.input)) out.input = out.input.map((item: any) => {
-    if (!item || typeof item !== "object" || !("reasoning_content" in item)) return item
-    const { reasoning_content: _thought, ...rest } = item
-    return rest
-  })
 
   // Flatten tools for Responses API: { type: "function", function: { name, description, parameters } } -> { type: "function", name, description, parameters }
   if (Array.isArray(out.tools)) {
@@ -528,8 +552,12 @@ async function normalizeResponsesApiResponse(res: Response): Promise<Response> {
     try {
       const json = JSON.parse(text)
       if (json.object === "response" && Array.isArray(json.output)) {
-        const msgObj = json.output.find((o: any) => o.type === "message")
-        const msgText = msgObj?.content?.[0]?.text ?? ""
+        const msgText = json.output.filter((o: any) => o.type === "message")
+          .flatMap((o: any) => o.content ?? []).map((part: any) => part?.text ?? "").join("")
+        const calls = json.output.filter((o: any) => o.type === "function_call").map((o: any) => ({
+          id: o.call_id || o.id, type: "function", function: { name: o.name, arguments: o.arguments ?? "{}" },
+        }))
+        const cut = json.incomplete_details?.reason
         const chatCompletion = {
           id: json.id,
           object: "chat.completion",
@@ -541,8 +569,9 @@ async function normalizeResponsesApiResponse(res: Response): Promise<Response> {
               message: {
                 role: "assistant",
                 content: msgText,
+                ...(calls.length ? { tool_calls: calls } : {}),
               },
-              finish_reason: "stop",
+              finish_reason: cut === "max_output_tokens" ? "length" : cut === "content_filter" ? "content_filter" : calls.length ? "tool_calls" : "stop",
             },
           ],
           usage: {
@@ -892,7 +921,11 @@ function makeToolCallNormalizingFetch(customFetch: (input: any, init?: any) => P
       // Fall back to native Chat Completions if Responses failed for any reason.
       // Many Azure deployments serve /chat/completions natively.
       const chatInit = rewriteInitBodyForChatCompletions(init)
-      const chatRes = await customFetch(input, chatInit)
+      let chatRes = await customFetch(input, chatInit)
+      // Newer models refuse thinking together with tools here. An answer without thinking is better than none.
+      if ((chatRes.status === 400 || chatRes.status === 422) && typeof chatInit.body === "string" && /"reasoning_(effort|content)"/.test(chatInit.body)) {
+        chatRes = await customFetch(input, { ...chatInit, body: withoutThinking(chatInit.body) })
+      }
       if (chatRes.ok && chatRes.body) {
         const contentType = chatRes.headers.get("content-type") ?? ""
         if (contentType.includes("text/event-stream")) {
