@@ -102,6 +102,8 @@ export type Model = {
   openrouter_model_id?: string | null
   metadata_synced_at?: string | null
   enabled: boolean
+  /** Paying customers can choose it in the app. */
+  customer_visible?: boolean
   created_at: string
   provider_name: string
   provider_id: string

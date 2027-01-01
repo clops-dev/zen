@@ -28,6 +28,8 @@ Every error of `/v1/chat/completions` and of the other `/v1` endpoints that take
 | Body is not valid | 400 | `invalid_payload` | `details` | Fix the request |
 | Picture sent as a link, or not a picture | 400 | `invalid_image` | | Send the picture as a base64 data URL |
 | Unknown model | 404 | `model_not_found` | | Use `nezcode/auto` |
+| Model chosen on the free plan | 403 | `plan_required` | `top_up_url` | Use `nezcode/auto`, or show the link. Do not retry |
+| The model the customer chose is down | 503 | `model_unavailable` | `retry_after` | Retry, or offer `nezcode/auto`. Never another model without a word |
 | Tools or images not supported | 400 | `unsupported_capability` | `missing_capabilities` | Remove them, or change the model |
 | The provider rejected the request | 400 or 422 | `upstream_rejected_request` | `classification` | Fix the request |
 | Body larger than the limit | 413 | `request_too_large` | `limit_bytes` | Send fewer or smaller images |

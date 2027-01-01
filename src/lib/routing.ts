@@ -279,6 +279,41 @@ export async function isCustomerModel(name: string | undefined): Promise<boolean
   return isOurModel(name) && (await findAliasTarget(name)) !== null
 }
 
+const PICK = /^nezcode\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/
+
+/** The row behind `nezcode/<id>`, the name of a model that the customer chose from the list. */
+export const pickedRow = (name: string | undefined): string | undefined => name ? PICK.exec(modelName(name))?.[1] : undefined
+
+export interface OfferedModel {
+  id: string
+  name: string
+  /** Who makes it, when the id of the model says so. Never the supplier we buy it from. */
+  provider: string | null
+  contextWindow: number | null
+  maxOutputTokens: number | null
+  supportsVision: boolean
+}
+
+/** What paying customers may choose. Always read from the database: it decides about access. */
+export async function offeredModels(id?: string): Promise<OfferedModel[]> {
+  const rows = await withDbResilience(() => sql<any[]>`
+    SELECT m.id, m.model_id, m.label, m.context_window, m.supports_vision,
+      COALESCE(m.max_output_tokens, m.max_completion_tokens) AS max_output_tokens
+    FROM models m JOIN providers p ON p.id = m.provider_id
+    WHERE m.customer_visible = true AND m.enabled = true AND p.enabled = true AND m.supports_tools = true
+      AND (${id ?? null}::uuid IS NULL OR m.id = ${id ?? null}::uuid)
+    ORDER BY lower(COALESCE(NULLIF(trim(m.label), ''), m.model_id))
+  `)
+  return rows.map((row) => ({
+    id: `nezcode/${row.id}`,
+    name: row.label?.trim() || row.model_id.split("/").at(-1),
+    provider: row.model_id.includes("/") ? row.model_id.split("/")[0] : null,
+    contextWindow: row.context_window,
+    maxOutputTokens: row.max_output_tokens,
+    supportsVision: row.supports_vision,
+  }))
+}
+
 /** Provider keys are encrypted at rest; older rows are plain text. A key that
  * cannot be decrypted becomes empty: the upstream answers 401 and the request
  * falls back to another provider instead of failing. */
@@ -537,6 +572,20 @@ async function route(
     const roomy = candidateFitsContext(c, requirements.requiredTokens, largestSink)
     if (roomy) anyFits = true
     return roomy && !isExcluded
+  }
+
+  // 0. A model that the customer chose answers itself, or nobody does: never another one in its place.
+  const picked = pickedRow(requestedModel)
+  if (picked) {
+    const chosen = await findCandidateByRowId(picked)
+    if (!chosen || excludeModelRowIds.has(picked)) return null
+    if (requirements.requiresTools && !chosen.supports_tools) throw new ExplicitModelCapabilityError(["tools"], requestedModel!)
+    // An agent goes on without its screenshots, see pickRoute.
+    if (requirements.requiresVision && !chosen.supports_vision && !requirements.requiresTools) throw new ExplicitModelCapabilityError(["vision"], requestedModel!)
+    if (!candidateFitsContext(chosen, requirements.requiredTokens, largestSink)) {
+      throw new ContextWindowExceededError(requirements.requiredTokens!, chosen.context_window ?? 0, startTier)
+    }
+    return toTarget(chosen)
   }
 
   // 1. P3.1: Check pinned model first if conversation has affinity

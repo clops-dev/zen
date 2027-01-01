@@ -102,6 +102,7 @@ export function ModelsPage() {
                     <span className={m.enabled ? "chip chip-good" : "chip chip-muted"}>
                       {m.enabled ? "on" : "off"}
                     </span>
+                    {m.customer_visible && <div className="text-sm text-muted mt-1">Customers can choose it</div>}
                   </td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
@@ -271,6 +272,7 @@ function ModelDialog({
     }
   })
   const [enabled, setEnabled] = useState(initial?.enabled ?? true)
+  const [offered, setOffered] = useState(initial?.customer_visible ?? false)
   const [openrouterModelId, setOpenrouterModelId] = useState(initial?.openrouter_model_id ?? "")
   const [metadataSyncedAt, setMetadataSyncedAt] = useState(initial?.metadata_synced_at ?? "")
   const [overridesWarning, setOverridesWarning] = useState<string | null>(null)
@@ -307,6 +309,7 @@ function ModelDialog({
         supports_fim: m?.supports_fim ?? false,
       })
       setEnabled(initial?.enabled ?? true)
+      setOffered(initial?.customer_visible ?? false)
       setOpenrouterModelId(initial?.openrouter_model_id ?? "")
       setMetadataSyncedAt(initial?.metadata_synced_at ?? "")
       setOverridesWarning(null)
@@ -379,6 +382,7 @@ function ModelDialog({
       metadata_synced_at: metadataSyncedAt || null,
       ...caps,
       enabled,
+      customer_visible: offered,
     }
     try {
       if (initial) await update.mutateAsync(body)
@@ -563,6 +567,19 @@ function ModelDialog({
             <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
             Routable
           </label>
+        </Field>
+        <Field label="Customer choice" className="md:col-span-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={offered} onChange={(e) => setOffered(e.target.checked)} />
+            Paying customers can choose this model
+          </label>
+          <span className="text-sm text-muted">
+            They see {label.trim() ? `"${label.trim()}"` : "the model id, because there is no display label"}. Customers without a purchase see it locked.
+          </span>
+          {offered && !caps.supports_tools && <span className="text-sm text-warn">It is not shown yet: the app needs a model with Tools.</span>}
+          {offered && !(Number(inPrice) > 0 && Number(outPrice) > 0) && (
+            <span className="text-sm text-warn">A price is 0, so using this model costs the customer little or nothing.</span>
+          )}
         </Field>
         <Field label="Capabilities" className="md:col-span-2">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">

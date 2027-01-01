@@ -7,6 +7,8 @@ import { classifyComplexity, isAgentRequest } from "../lib/complexity"
 import { env } from "../lib/env"
 import {
   isCustomerModel,
+  offeredModels,
+  pickedRow,
   outputCeiling,
   pickRoute,
   reportRouteOutcome,
@@ -40,7 +42,7 @@ import { reevaluateDeviceSignal } from "../lib/abuse-signals"
 import { apiError, outOfCredits, topUpUrl } from "../lib/api-error"
 import { siteUrl } from "../lib/mailer"
 import { DEFAULT_MODEL, NAME, isOurModel, modelName } from "../lib/brand"
-import { accountState, MIN_REQUEST_USD, usdToDt } from "../lib/credits"
+import { accountState, canSeeBalance, MIN_REQUEST_USD, usdToDt } from "../lib/credits"
 
 export const gateway = new Hono()
 
@@ -276,7 +278,7 @@ function logStructuredRequest(fields: {
 }
 
 gateway.get("/models", requireApiKey(), async (c) => {
-  const [rows, aliasRows] = await Promise.all([
+  const [rows, aliasRows, offered, paid] = await Promise.all([
     withDbResilience(() => sql`
       SELECT p.name AS provider, m.model_id, m.label, m.context_window,
         m.input_price_per_1m, m.output_price_per_1m, COALESCE(m.input_cache_read_price_per_1m, m.input_price_per_1m) AS cached_price_per_1m
@@ -289,7 +291,10 @@ gateway.get("/models", requireApiKey(), async (c) => {
       FROM model_aliases
       ORDER BY alias
     `).catch(() => []),
+    offeredModels(),
+    canSeeBalance(c.var.apiUser.id),
   ])
+  const choose = paid || c.var.apiUser.role === "admin"
 
   const fallbackAliases = [
     { alias: "nezcode/auto", description: "Dynamic tier routing based on prompt intent" },
@@ -307,10 +312,26 @@ gateway.get("/models", requireApiKey(), async (c) => {
     description: a.description,
   }))
 
+  c.header("Cache-Control", "no-store")
   return c.json({
     object: "list",
+    /** Whether this account may choose a model. The requests are checked too. */
+    plan: choose ? "paid" : "free",
+    top_up_url: topUpUrl(),
     data: [
       ...aliasEntries,
+      ...offered.map((model) => ({
+        id: model.id,
+        object: "model",
+        owned_by: model.provider ?? "nezcode",
+        name: model.name,
+        provider: model.provider,
+        selectable: true,
+        locked: !choose,
+        context_window: model.contextWindow,
+        max_output_tokens: model.maxOutputTokens,
+        supports_vision: model.supportsVision,
+      })),
       // Customers see the aliases they can call, not the models behind them.
       ...(c.var.apiUser.role === "admin" ? rows : []).map((r: any) => ({
         id: `${r.provider}/${r.model_id}`,
@@ -435,8 +456,14 @@ async function complete(c: Context, held: Held): Promise<Response> {
   }
   const maxOutputTokens = max_tokens ?? 16384
 
-  if (activeUser.role !== "admin" && !(await isCustomerModel(parsed.data.model))) {
+  const picked = pickedRow(parsed.data.model)
+  if (picked ? (await offeredModels(picked)).length === 0 : activeUser.role !== "admin" && !(await isCustomerModel(parsed.data.model))) {
     return apiError(c, 404, "model_not_found", `Model ${JSON.stringify(parsed.data.model)} does not exist. Use ${DEFAULT_MODEL}.`)
+  }
+  // The free plan has the automatic choice only. The app shows that too, but it is decided here.
+  const automatic = !parsed.data.model?.trim() || modelName(parsed.data.model) === DEFAULT_MODEL
+  if (!automatic && activeUser.role !== "admin" && !(await canSeeBalance(user.id))) {
+    return apiError(c, 403, "plan_required", `Choosing a model is part of the paid plan. Use ${DEFAULT_MODEL}, or add credits.`, { top_up_url: topUpUrl() })
   }
 
   // ---------------------------------------------------------------------------
@@ -679,6 +706,11 @@ async function complete(c: Context, held: Held): Promise<Response> {
           ? "The request uses a feature the model does not support."
           : "The request was rejected by the AI provider. Please check your prompt and attachments.",
         { classification: kind, ...detail })
+    }
+    if (picked) {
+      return apiError(c, 503, "model_unavailable", `The model you chose does not answer at the moment. Try again shortly, or use ${DEFAULT_MODEL}.`, {
+        retryAfter: Math.min(60, last?.retryAfterSeconds ?? 5), ...detail,
+      })
     }
     return apiError(c, 503, "upstream_unavailable", "The AI models are unavailable at the moment. Please try again shortly.", {
       retryAfter: Math.min(60, last?.retryAfterSeconds ?? 5), ...detail,

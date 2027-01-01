@@ -680,6 +680,19 @@ adminApi.get("/providers", async (c) => {
   }
 })
 
+/** The fields that were sent, and only those: an update must not put the default of a new row into the others. */
+const changes = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) => {
+  const fields = schema.partial()
+  return z.record(z.string(), z.unknown()).transform((body, ctx) => {
+    const parsed = fields.safeParse(body)
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) ctx.addIssue({ code: "custom", message: issue.message, path: issue.path })
+      return z.NEVER
+    }
+    return Object.fromEntries(Object.entries(parsed.data).filter(([key]) => key in body)) as Partial<z.infer<typeof schema>>
+  })
+}
+
 const providerCreateSchema = z.object({
   name: z.string().min(1).max(128),
   base_url: z.string().url(),
@@ -747,7 +760,7 @@ adminApi.post("/providers", async (c) => {
   }
 })
 
-const providerUpdateSchema = providerCreateSchema.partial()
+const providerUpdateSchema = changes(providerCreateSchema)
 
 adminApi.patch("/providers/:id", async (c) => {
   const session = c.var.session
@@ -1061,6 +1074,7 @@ const modelCreateSchema = z.object({
   openrouter_model_id: z.string().optional().nullable(),
   metadata_synced_at: z.string().optional().nullable(),
   enabled: z.boolean().default(true),
+  customer_visible: z.boolean().default(false),
 })
 
 adminApi.post("/models", async (c) => {
@@ -1114,7 +1128,7 @@ adminApi.post("/models", async (c) => {
         context_window, supports_tools, supports_vision, supports_json_mode,
         supports_structured_outputs, supports_reasoning, supports_fim, quality_score, tokenizer, max_output_tokens,
         input_modalities, output_modalities, is_moderated,
-        max_completion_tokens, expiration_date, openrouter_model_id, metadata_synced_at, enabled
+        max_completion_tokens, expiration_date, openrouter_model_id, metadata_synced_at, enabled, customer_visible
       )
       VALUES (
         ${d.provider_id}, ${d.model_id}, ${d.label ?? null}, ${d.input_price_per_1m}, ${d.output_price_per_1m},
@@ -1124,7 +1138,7 @@ adminApi.post("/models", async (c) => {
         ${d.tokenizer ?? 'approx'}, ${d.max_output_tokens ?? null},
         ${d.input_modalities}, ${d.output_modalities}, ${d.is_moderated},
         ${d.max_completion_tokens ?? null}, ${d.expiration_date ?? null}, ${d.openrouter_model_id ?? null},
-        ${d.metadata_synced_at ? new Date(d.metadata_synced_at) : null}, ${d.enabled}
+        ${d.metadata_synced_at ? new Date(d.metadata_synced_at) : null}, ${d.enabled}, ${d.customer_visible}
       )
       RETURNING id
     `
@@ -1145,7 +1159,7 @@ adminApi.post("/models", async (c) => {
   }
 })
 
-const modelUpdateSchema = modelCreateSchema.partial()
+const modelUpdateSchema = changes(modelCreateSchema)
 
 adminApi.patch("/models/:id", async (c) => {
   const session = c.var.session
@@ -1184,6 +1198,7 @@ adminApi.patch("/models/:id", async (c) => {
       openrouter_model_id: "openrouter_model_id",
       metadata_synced_at: "metadata_synced_at",
       enabled: "enabled",
+      customer_visible: "customer_visible",
     }
     const sets: string[] = []
     const params: any[] = []
@@ -1403,7 +1418,7 @@ adminApi.post("/routing", async (c) => {
   }
 })
 
-const routeUpdateSchema = routeCreateSchema.partial()
+const routeUpdateSchema = changes(routeCreateSchema)
 
 adminApi.patch("/routing/:id", async (c) => {
   const session = c.var.session
@@ -1732,7 +1747,7 @@ adminApi.post("/combos", async (c) => {
   }
 })
 
-const comboUpdateSchema = comboCreateSchema.partial()
+const comboUpdateSchema = changes(comboCreateSchema)
 
 adminApi.patch("/combos/:id", async (c) => {
   const session = c.var.session

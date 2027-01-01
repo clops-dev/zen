@@ -182,9 +182,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("operations", () => {
       expect(res.status).toBe(404)
       expect(((await res.json()) as any).error.code).toBe("model_not_found")
     }
-    for (const model of ["nezcode/auto", "NezCode/Auto", "nezcode/fast", "auto", "zen/auto", "ZEN/Auto", "zen/fast", undefined]) {
+    for (const model of ["nezcode/auto", "NezCode/Auto", "auto", "zen/auto", "ZEN/Auto", undefined]) {
       expect((await chat(server.url, user, { model })).status).toBe(200)
     }
+    // Everything but the automatic choice belongs to the paid plan, see customer-models.test.ts.
+    for (const model of ["nezcode/fast", "zen/fast"]) expect((await chat(server.url, user, { model })).status).toBe(403)
+    await db.sql`INSERT INTO credit_transactions (user_id, amount_dt, type, status) VALUES (${user.id}, 1, 'purchase', 'completed')`
+    await db.sql`UPDATE user_credits SET balance_dt = balance_dt + 1 WHERE user_id = ${user.id}`
+    for (const model of ["nezcode/fast", "zen/fast"]) expect((await chat(server.url, user, { model })).status).toBe(200)
     expect((await chat(server.url, admin, { model: "metered" })).status).toBe(200)
 
     const list = async (who: SeedUser) => {

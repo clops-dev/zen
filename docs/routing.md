@@ -30,3 +30,9 @@ One process uses one processor core and writes about 250 to 300 answers at a tim
 - `DETERMINISTIC_ROUTING=1`: test-only deterministic choice among equal-quality candidates.
 
 Model aliases are stored in `model_aliases`: `nezcode/auto`, `nezcode/fast`, `nezcode/smart`, and `nezcode/reasoning`. Beta clients still send the same names with `zen/`: `modelName` in `src/lib/brand.ts` translates them, and no list shows them. To change a target, edit the `nezcode/` row. Model metadata includes quality score, FIM support, tokenizer, and max output capacity. Token counts are estimates: `o200k` and `cl100k` use local tokenizers; Anthropic/Gemini use a 1.15 multiplier and `approx` uses 1.25.
+
+## Models that customers choose
+
+`models.customer_visible` is off by default. An administrator turns it on with "Paying customers can choose this model" on the Models page. `GET /v1/models` then lists the model as `nezcode/<row id>` with its display label, `provider` (the part of the model id before `/`, never the supplier), `selectable: true` and `locked`. The answer also has `plan`: `paid` after a completed purchase or with an active paid subscription, otherwise `free`.
+
+The list only informs. `POST /v1/chat/completions` checks each request in the database: an unknown, hidden or disabled model is a 404 `model_not_found`, and any model but `nezcode/auto` is a 403 `plan_required` on the free plan. This includes `nezcode/fast`, `nezcode/smart` and `nezcode/reasoning`. A chosen model never falls back to another one: when it is down, the answer is 503 `model_unavailable`.
